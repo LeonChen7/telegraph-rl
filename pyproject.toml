@@ -1,0 +1,22 @@
+[project]
+name = "telegraph"
+version = "0.2.0"
+description = "STOP. Teach a small LLM to write telegrams under a word budget: Qwen3, LoRA, SFT, GRPO, DPO and PPO written from scratch."
+requires-python = ">=3.10"
+dependencies = ["torch>=2.1", "tokenizers>=0.19", "safetensors>=0.4", "huggingface_hub>=0.23", "numpy>=1.24"]
+
+[project.optional-dependencies]
+data = ["datasets>=2.19"]
+api = ["openai>=1.30"]
+dev = ["pytest>=8", "transformers>=4.51"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["telegraph*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

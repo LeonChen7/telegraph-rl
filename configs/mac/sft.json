@@ -1,0 +1,29 @@
+{
+  "model": "Qwen/Qwen3-0.6B",
+  "chat_style": "qwen3",
+  "device": "auto",
+  "dtype": "float32",
+  "train_path": "data/squad/train.jsonl",
+  "eval_path": "data/squad/test.jsonl",
+  "budgets": [
+    12,
+    20,
+    30
+  ],
+  "receiver": "self",
+  "receiver_batch": 32,
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "max_new_tokens": 48,
+  "eval_every": 50,
+  "eval_size": 24,
+  "probe_size": 4,
+  "save_every": 50,
+  "micro_batch": 4,
+  "sft_path": "data/sft/mac.jsonl",
+  "epochs": 2,
+  "steps": 0,
+  "lr": 0.0002,
+  "batch_prompts": 8,
+  "out_dir": "runs/mac-sft"
+}

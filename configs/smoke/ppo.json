@@ -1,0 +1,29 @@
+{
+  "model": "tiny",
+  "chat_style": "plain",
+  "device": "cpu",
+  "dtype": "float32",
+  "train_path": "data/demo/passages.jsonl",
+  "eval_path": "data/demo/passages.jsonl",
+  "budgets": [
+    12,
+    20,
+    30
+  ],
+  "receiver": "lexical",
+  "lora_r": 8,
+  "lora_alpha": 16,
+  "max_new_tokens": 24,
+  "eval_every": 2,
+  "eval_size": 4,
+  "probe_size": 2,
+  "save_every": 1000,
+  "batch_prompts": 4,
+  "micro_batch": 8,
+  "warmup_steps": 1,
+  "init_adapter": "runs/smoke-sft/final",
+  "steps": 3,
+  "lr": 0.0001,
+  "samples_per_prompt": 2,
+  "out_dir": "runs/smoke-ppo"
+}

@@ -1,0 +1,13 @@
+# core (training + tests)
+torch>=2.1            # A100: the default CUDA wheel from pytorch.org is fine
+tokenizers>=0.19
+safetensors>=0.4
+huggingface_hub>=0.23
+numpy>=1.24
+datasets>=2.19        # scripts/prepare_data.py (SQuAD)
+openai>=1.30          # receiver/teacher via any OpenAI-compatible server (vLLM, Ollama, API)
+pytest>=8
+# optional
+# transformers>=4.51  # only for tests/test_model.py::test_parity_with_transformers
+# llmlingua           # only for the LLMLingua-2 baseline
+# wandb

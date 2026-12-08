@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+runs/
+results/
+logs/
+data/squad/
+data/sft/
+!data/demo/
+*.pt
+.DS_Store
+.refs_tmp/
+_to_delete/
+
+# --- not in the GitHub repo (kept locally): docs, blog, learning site, exercises ---
+docs/
+content/
+web/
+practice/
+archive/
+tests/test_practice.py
