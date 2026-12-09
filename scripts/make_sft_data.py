@@ -75,6 +75,7 @@ def main() -> None:
     ap.add_argument("--gen-batch", type=int, default=64)
     ap.add_argument("--receiver-batch", type=int, default=64)
     ap.add_argument("--out", default="data/sft/train.jsonl")
+    ap.add_argument("--candidates-out", default="", help="every teacher sample (default: <out>.candidates.jsonl.gz)")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
@@ -109,6 +110,11 @@ def main() -> None:
                        for p, b in chunk for _ in range(args.k)]
             return generate_text(tmodel, ttok, prompts, gen, batch_size=args.gen_batch)
 
+    import gzip
+
+    cand_path = Path(args.candidates_out or str(Path(args.out).with_suffix("")) + ".candidates.jsonl.gz")
+    cand_path.parent.mkdir(parents=True, exist_ok=True)
+    cand_file = gzip.open(cand_path, "wt", encoding="utf-8")
     rows, seen = [], 0
     per_budget = {b: [0, 0] for b in budgets}      # kept, seen
     for i in range(0, len(tasks), args.chunk):
@@ -118,16 +124,25 @@ def main() -> None:
         scores = scorer.score([(t, b, p) for t, (p, b) in zip(texts, rep)])
         for j, (p, b) in enumerate(chunk):
             cands = list(zip(texts[j * args.k:(j + 1) * args.k], scores[j * args.k:(j + 1) * args.k]))
-            text, s = max(cands, key=lambda c: c[1].reward)
+            best = max(range(len(cands)), key=lambda c: cands[c][1].reward)
+            text, s = cands[best]
+            keep = not s.over_budget and s.words > 0 and (s.mean_f1 or 0) >= args.min_f1
+            for c, (t, sc) in enumerate(cands):
+                cand_file.write(json.dumps({"passage_id": p.id, "budget": b, "sample": c, "best": c == best,
+                                            "kept": keep and c == best, "telegram": t, "words": sc.words,
+                                            "over_budget": sc.over_budget, "reward": round(sc.reward, 4),
+                                            "f1": sc.mean_f1, "answers": sc.answers},
+                                           ensure_ascii=False) + "\n")
             seen += 1
             per_budget[b][1] += 1
-            if not s.over_budget and s.words > 0 and (s.mean_f1 or 0) >= args.min_f1:
+            if keep:
                 per_budget[b][0] += 1
                 rows.append({"context": p.context, "budget": b, "telegram": text,
                              "passage_id": p.id, "reward": round(s.reward, 4), "words": s.words})
         print(f"[sft-data] kept {len(rows)}/{seen}  receiver calls {receiver.calls}", flush=True)
+    cand_file.close()
     write_jsonl(args.out, rows)
-    print(json.dumps({"kept": len(rows), "seen": seen, "out": args.out,
+    print(json.dumps({"kept": len(rows), "seen": seen, "out": args.out, "candidates": str(cand_path),
                       "kept_per_budget": {str(b): f"{k}/{n}" for b, (k, n) in per_budget.items()},
                       "receiver_calls": receiver.calls}))
 

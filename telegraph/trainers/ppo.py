@@ -18,9 +18,9 @@ from ..config import PPOConfig
 from ..data import sample_tasks
 from ..lora import disable_lora
 from ..losses import clipped_surrogate, gae, kl_estimate, masked_mean, masked_whiten, value_loss
-from ..rollout import collate, collect_rollouts, completion_logprobs, rollout_stats
-from .common import (make_optimizer, make_scaler, micro_batches, optimizer_step, run_eval, save,
-                     setup, trainable)
+from ..rollout import LAST_TIMES, collate, collect_rollouts, completion_logprobs, rollout_stats
+from .common import (log_rollouts, make_optimizer, make_scaler, micro_batches, optimizer_step, run_eval,
+                     save, setup, trainable)
 
 
 class ValueHead(nn.Module):
@@ -63,6 +63,7 @@ def train_ppo(cfg: PPOConfig) -> dict:
         rollouts = collect_rollouts(env.policy, env.tokenizer, env.scorer, tasks,
                                     cfg.samples_per_prompt, env.gen_config(), cfg.chat_style,
                                     env.generator, gen_batch=cfg.gen_batch)
+        log_rollouts(env, step, rollouts, group_size=cfg.samples_per_prompt)
         # region: ppo-step
         cached = []
         env.policy.eval()
@@ -107,7 +108,7 @@ def train_ppo(cfg: PPOConfig) -> dict:
             env.log.log({"step": step, **rollout_stats(rollouts), **stats, "kl": kl,
                          "explained_var": expl_var.item(), "grad_norm": norm,
                          "lr": sched.get_last_lr()[0],
-                         "receiver_calls": env.scorer.calls, "sec": round(time.time() - t0, 2)})
+                         "receiver_calls": env.scorer.calls, "sec": round(time.time() - t0, 2), **LAST_TIMES})
         if step % cfg.eval_every == 0 or step == cfg.steps:
             last = run_eval(env, step)
             env.log.log(last)

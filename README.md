@@ -62,6 +62,21 @@ Any config value can be overridden on the command line:
 python scripts/train.py grpo --config configs/mac/grpo.json scale_rewards=false out_dir=runs/mac-drgrpo
 ```
 
+## What each run saves
+
+Everything needed for case studies stays on disk (on Colab: in Google Drive).
+
+| file | contents |
+|---|---|
+| `runs/<run>/metrics.jsonl` | one line per step: reward, over-budget rate, KL, clip fraction, timing, receiver calls |
+| `runs/<run>/rollouts.jsonl.gz` | **every sampled telegram** (GRPO/PPO): step, group, passage, budget, text, reward, advantage, the receiver's answers and per-question F1 |
+| `runs/<run>/evolution.jsonl` | fixed probe passages re-written at every eval: watch telegraphese (and hacks) develop |
+| `runs/<run>/eval.jsonl`, `eval_rows.jsonl.gz` | held-out metrics per budget at every eval, and every held-out telegram behind them |
+| `runs/<run>/pairs.jsonl` | DPO's chosen/rejected telegrams with their rewards (all samples behind them are in `rollouts.jsonl.gz`) |
+| `runs/<run>/step-*/`, `final/` | LoRA adapters (+ PPO value head) |
+| `data/sft/<tier>.jsonl`, `<tier>.candidates.jsonl.gz` | the kept SFT demonstrations, and every teacher sample with its score |
+| `results/eval/*.json` | final evaluation: every telegram of every method × receiver, with answers (and all best-of-n candidates) |
+
 ## Layout
 
 ```text

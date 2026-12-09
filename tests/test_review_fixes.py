@@ -84,3 +84,63 @@ def test_every_config_file_loads():
         cfg = load_config(classes[f.stem], str(f))
         if f.parent.name != "smoke":
             assert cfg.out_dir.startswith(f"runs/{f.parent.name}-"), f
+
+
+def test_grpo_saves_every_rollout_and_probe_answers(tmp_path):
+    import gzip
+
+    from telegraph.config import GRPOConfig
+    from telegraph.trainers.grpo import train_grpo
+
+    out = tmp_path / "grpo"
+    train_grpo(GRPOConfig(**BASE, steps=2, group_size=3, out_dir=str(out)))
+    with gzip.open(out / "rollouts.jsonl.gz", "rt") as f:
+        rows = [json.loads(l) for l in f]
+    assert len(rows) == 2 * BASE["batch_prompts"] * 3
+    assert {"step", "group", "telegram", "reward", "adv", "answers", "f1s"} <= set(rows[0])
+    assert {r["step"] for r in rows} == {1, 2}
+    probe = json.loads(open(out / "evolution.jsonl").readline())
+    assert "answers" in probe and "f1s" in probe
+
+
+def test_everything_behind_the_numbers_is_saved(tmp_path):
+    """DPO pair samples, training-time eval telegrams and best-of-n candidates are all kept."""
+    import gzip
+    import subprocess
+    import sys
+
+    from telegraph.config import DPOConfig
+    from telegraph.evaluate import BestOfN, PolicyCompressor
+    from telegraph.generation import GenConfig
+    from telegraph.model import build_model
+    from telegraph.trainers.dpo import train_dpo
+
+    out = tmp_path / "dpo"
+    train_dpo(DPOConfig(**{**BASE, "eval_every": 1}, pair_prompts=4, samples_per_prompt=3,
+                        min_margin=0.0, epochs=1, out_dir=str(out)))
+    with gzip.open(out / "rollouts.jsonl.gz", "rt") as f:
+        rows = [json.loads(l) for l in f]
+    assert len(rows) == 4 * 3 and rows[0]["phase"] == "pairs"
+    with gzip.open(out / "eval_rows.jsonl.gz", "rt") as f:
+        ev = [json.loads(l) for l in f]
+    assert ev and {"step", "telegram", "answers"} <= set(ev[0])
+
+    model, tok = build_model("tiny", "cpu", torch_float32())
+    base = PolicyCompressor(model, tok, "plain", gen=GenConfig(8, 0.0, 1.0))
+    bon = BestOfN(base, TelegramScorer(LexicalReceiver(), RewardConfig()), n=3)
+    bon.compress([(p, 12) for p in load_demo()[:2]])
+    assert len(bon.samples) == 6 and sum(s["chosen"] for s in bon.samples) == 2
+
+    sft = tmp_path / "sft.jsonl"
+    subprocess.run([sys.executable, "scripts/make_sft_data.py", "--model", "tiny", "--chat-style", "plain",
+                    "--limit", "2", "--k", "2", "--max-new-tokens", "8", "--out", str(sft)], check=True,
+                   capture_output=True)
+    with gzip.open(tmp_path / "sft.candidates.jsonl.gz", "rt") as f:
+        cands = [json.loads(l) for l in f]
+    assert len(cands) == 2 * 3 * 2 and sum(c["best"] for c in cands) == 2 * 3
+
+
+def torch_float32():
+    import torch
+
+    return torch.float32

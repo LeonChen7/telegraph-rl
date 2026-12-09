@@ -15,17 +15,17 @@
   "lora_r": 32,
   "lora_alpha": 64,
   "max_new_tokens": 64,
-  "eval_every": 25,
+  "eval_every": 50,
   "eval_size": 100,
   "probe_size": 6,
   "save_every": 100,
   "micro_batch": 8,
   "init_adapter": "runs/l4-sft/final",
-  "steps": 400,
+  "steps": 250,
   "lr": 2e-05,
   "batch_prompts": 16,
   "group_size": 8,
   "kl_coef": 0.02,
   "out_dir": "runs/l4-grpo",
-  "gen_batch": 64
+  "gen_batch": 128
 }

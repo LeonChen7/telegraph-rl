@@ -14,8 +14,8 @@ from ..lora import disable_lora
 from ..losses import dpo_loss
 from ..rollout import collate, collect_rollouts, completion_logprobs, sequence_logprob
 from ..utils import read_jsonl, write_jsonl
-from .common import (make_optimizer, make_scaler, micro_batches, optimizer_step, run_eval, save,
-                     setup, trainable)
+from .common import (log_rollouts, make_optimizer, make_scaler, micro_batches, optimizer_step, run_eval,
+                     save, setup, trainable)
 
 
 # region: build-pairs
@@ -24,10 +24,13 @@ def build_pairs(env, cfg: DPOConfig) -> list[dict]:
     Pairs whose reward gap is below min_margin are dropped (too noisy to learn from)."""
     tasks = sample_tasks(env.train, cfg.budgets, cfg.pair_prompts, env.rng)
     pairs = []
-    for chunk in [tasks[i:i + 16] for i in range(0, len(tasks), 16)]:
+    for c, chunk in enumerate([tasks[i:i + 16] for i in range(0, len(tasks), 16)]):
         rollouts = collect_rollouts(env.policy, env.tokenizer, env.scorer, chunk,
                                     cfg.samples_per_prompt, env.gen_config(), cfg.chat_style,
                                     env.generator, gen_batch=cfg.gen_batch)
+        # step 0 = before training; every sample behind the pairs, not only the chosen/rejected
+        log_rollouts(env, 0, rollouts, group_size=cfg.samples_per_prompt,
+                     extra={"phase": "pairs", "chunk": c})
         k = cfg.samples_per_prompt
         for g in range(len(chunk)):
             group = sorted(rollouts[g * k:(g + 1) * k], key=lambda r: r.reward)

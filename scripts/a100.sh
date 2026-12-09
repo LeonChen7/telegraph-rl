@@ -10,6 +10,7 @@ export MODEL=Qwen/Qwen3-1.7B
 export RECEIVER=local:Qwen/Qwen3-4B
 export TEACHER=$RECEIVER
 export EVAL_RECEIVERS="$RECEIVER,self"
-export GEN_BATCH=${GEN_BATCH:-128}
 export RECEIVER_BATCH=${RECEIVER_BATCH:-128}
+export SFT_LIMIT=2000 SFT_K=8
+export SFT_GEN_BATCH=128
 exec bash "$(dirname "$0")/_pipeline.sh" "$@"

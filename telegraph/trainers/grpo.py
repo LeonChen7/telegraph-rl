@@ -11,9 +11,9 @@ from ..config import GRPOConfig
 from ..data import sample_tasks
 from ..lora import disable_lora
 from ..losses import grpo_loss, group_advantages
-from ..rollout import collate, collect_rollouts, completion_logprobs, rollout_stats
-from .common import (make_optimizer, make_scaler, micro_batches, optimizer_step, run_eval, save,
-                     setup, trainable)
+from ..rollout import LAST_TIMES, collate, collect_rollouts, completion_logprobs, rollout_stats
+from .common import (log_rollouts, make_optimizer, make_scaler, micro_batches, optimizer_step, run_eval,
+                     save, setup, trainable)
 
 
 def train_grpo(cfg: GRPOConfig) -> dict:
@@ -37,6 +37,7 @@ def train_grpo(cfg: GRPOConfig) -> dict:
         adv = group_advantages(rewards, cfg.group_size, cfg.scale_rewards)
         groups = rewards.view(-1, cfg.group_size)
         zero_std = (groups.std(dim=1, correction=0) < 1e-6).float().mean().item()
+        log_rollouts(env, step, rollouts, adv.tolist(), cfg.group_size)
 
         # 3) old (behaviour) and reference log-probs, no gradient
         items = list(zip(rollouts, adv.tolist()))
@@ -72,7 +73,7 @@ def train_grpo(cfg: GRPOConfig) -> dict:
             env.log.log({"step": step, **rollout_stats(rollouts), **agg_stats,
                          "zero_std_groups": zero_std, "grad_norm": norm,
                          "lr": sched.get_last_lr()[0], "receiver_calls": env.scorer.calls,
-                         "sec": round(time.time() - t0, 2)})
+                         "sec": round(time.time() - t0, 2), **LAST_TIMES})
         if step % cfg.eval_every == 0 or step == cfg.steps:
             last = run_eval(env, step)
             env.log.log(last)

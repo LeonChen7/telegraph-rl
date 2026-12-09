@@ -4,6 +4,8 @@ optimiser, logging, periodic evaluation and the "telegram evolution" probes."""
 from __future__ import annotations
 
 import dataclasses
+import gzip
+import json
 import math
 import random
 from dataclasses import dataclass
@@ -78,7 +80,8 @@ def setup(cfg: CommonConfig, echo: bool = True) -> Env:
     dtype = resolve_dtype(cfg.dtype, device)
     out = Path(cfg.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("metrics.jsonl", "evolution.jsonl", "eval.jsonl"):
+    for name in ("metrics.jsonl", "evolution.jsonl", "eval.jsonl", "rollouts.jsonl.gz",
+                 "eval_rows.jsonl.gz"):
         (out / name).unlink(missing_ok=True)
     save_config(cfg, out)
 
@@ -144,24 +147,50 @@ def run_eval(env: Env, step: int) -> dict:
     """Greedy telegrams on the held-out set + probe telegrams for the web viewer."""
     comp = PolicyCompressor(env.policy, env.tokenizer, env.cfg.chat_style,
                             gen=GenConfig(env.cfg.max_new_tokens, 0.0, 1.0), name="policy")
-    res = evaluate(comp, tasks_for_eval(env), env.eval_scorer, keep_rows=False)
+    res = evaluate(comp, tasks_for_eval(env), env.eval_scorer, keep_rows=env.cfg.log_rollouts)
     row = {"step": step, **{f"eval/{k}": v for k, v in res["overall"].items() if v is not None}}
     for b, s in res["per_budget"].items():
         row[f"eval/over_budget@{b}"] = s["over_budget"]
         row[f"eval/reward@{b}"] = s["reward"]
     with open(env.out / "eval.jsonl", "a") as f:
-        import json
-
         f.write(json.dumps(row) + "\n")
+    if res["rows"]:   # every held-out telegram of this eval, with the receiver's answers
+        with gzip.open(env.out / "eval_rows.jsonl.gz", "at", encoding="utf-8") as f:
+            f.write("\n".join(json.dumps({"step": step, **r}, ensure_ascii=False) for r in res["rows"]) + "\n")
     probe_tasks = [(p, b) for p in env.probes for b in env.cfg.budgets]
     texts = comp.compress(probe_tasks)
     scores = env.eval_scorer.score([(t, b, p) for t, (p, b) in zip(texts, probe_tasks)])
     for t, (p, b), s in zip(texts, probe_tasks, scores):
         env.evo.log({"step": step, "passage_id": p.id, "budget": b, "telegram": t,
                      "words": s.words, "reward": round(s.reward, 4), "f1": s.mean_f1,
+                     "answers": s.answers, "f1s": [round(x, 4) for x in s.f1s],
                      "stats": telegram_stats(t)})
     env.policy.train()
     return row
+
+
+def log_rollouts(env: Env, step: int, rollouts, advantages=None, group_size: int = 1,
+                 extra: dict | None = None) -> None:
+    """Every sampled telegram of this step, with its reward and the receiver's answers.
+
+    Appended to rollouts.jsonl.gz (one gzip member per step; zcat / gzip.open read it
+    as one file). This is the raw material for case studies and reward-hacking hunts.
+    """
+    if not env.cfg.log_rollouts:
+        return
+    rows = []
+    for i, r in enumerate(rollouts):
+        s = r.score
+        row = {"step": step, **(extra or {}), "i": i, "group": i // group_size, "passage_id": r.passage.id,
+               "budget": r.budget, "telegram": r.text, "tokens": len(r.completion_ids),
+               "words": s.words if s else None, "over_budget": s.over_budget if s else None,
+               "reward": round(r.reward, 4), "f1": s.mean_f1 if s else None,
+               "f1s": [round(x, 4) for x in s.f1s] if s else [], "answers": s.answers if s else []}
+        if advantages is not None:
+            row["adv"] = round(float(advantages[i]), 4)
+        rows.append(json.dumps(row, ensure_ascii=False))
+    with gzip.open(env.out / "rollouts.jsonl.gz", "at", encoding="utf-8") as f:
+        f.write("\n".join(rows) + "\n")
 
 
 def save(env: Env, tag: str, extra: dict | None = None) -> None:

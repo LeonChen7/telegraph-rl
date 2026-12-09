@@ -120,6 +120,8 @@ def main() -> None:
                 texts = comp.compress(tasks)
                 cache[m] = (comp.name, texts)
                 res = evaluate(comp, tasks, scorer, texts=texts)
+                if getattr(comp, "samples", None):
+                    res["samples"] = comp.samples      # e.g. all best-of-n candidates
                 del comp
             results.append(res)
             print(f"[eval] {res['method']} x {res['receiver']}: {json.dumps(res['overall'])}", flush=True)

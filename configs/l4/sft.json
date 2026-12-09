@@ -15,7 +15,7 @@
   "lora_r": 32,
   "lora_alpha": 64,
   "max_new_tokens": 64,
-  "eval_every": 100,
+  "eval_every": 50,
   "eval_size": 100,
   "probe_size": 6,
   "save_every": 100,
@@ -26,5 +26,5 @@
   "lr": 0.0002,
   "batch_prompts": 32,
   "out_dir": "runs/l4-sft",
-  "gen_batch": 64
+  "gen_batch": 128
 }

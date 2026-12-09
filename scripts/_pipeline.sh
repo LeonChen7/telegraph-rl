@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared GPU pipeline. Do not call directly: use scripts/l4.sh or scripts/a100.sh, which set
 #   TIER, MODEL (clerk), RECEIVER (training receiver), TEACHER (SFT data), EVAL_RECEIVERS,
-#   GEN_BATCH, RECEIVER_BATCH
+#   SFT_LIMIT, SFT_K, SFT_GEN_BATCH (SFT data), RECEIVER_BATCH
 #
 #   bash scripts/l4.sh calib                 # 10 GRPO steps on the demo set: measures seconds/step
 #   bash scripts/l4.sh                       # the main experiment, stage by stage (see STAGES)
@@ -107,7 +107,7 @@ fi
 if run sftdata; then
   if [[ -f data/sft/$TIER.jsonl ]]; then say "skip sftdata"
   else gpu0 $PY scripts/make_sft_data.py --model $MODEL --teacher $TEACHER --receiver $RECEIVER \
-         --data $DATA/train.jsonl --limit 2000 --k 8 --gen-batch $GEN_BATCH --receiver-batch $RECEIVER_BATCH \
+         --data $DATA/train.jsonl --limit $SFT_LIMIT --k $SFT_K --gen-batch $SFT_GEN_BATCH --receiver-batch $RECEIVER_BATCH \
          --out data/sft/$TIER.jsonl 2>&1 | tee logs/$TIER-sftdata.log; fi
 fi
 run sft  && train_one "${GPU_LIST[0]}" sft runs/$TIER-sft

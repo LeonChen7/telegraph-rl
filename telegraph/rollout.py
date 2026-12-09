@@ -7,6 +7,7 @@ the comparison fair by construction.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 import torch
@@ -38,6 +39,10 @@ class Rollout:
         return self.score.reward if self.score else 0.0
 
 
+# seconds spent in the last collect_rollouts call, for the training logs
+LAST_TIMES = {"t_gen": 0.0, "t_score": 0.0}
+
+
 # region: collect-rollouts
 @torch.no_grad()
 def collect_rollouts(policy, tokenizer, scorer: TelegramScorer, tasks: list[tuple[Passage, int]],
@@ -52,6 +57,7 @@ def collect_rollouts(policy, tokenizer, scorer: TelegramScorer, tasks: list[tupl
         ids = clerk_prompt_ids(tokenizer, passage.context, budget, style)
         prompts += [(passage, budget, ids)] * samples_per_task
     rollouts: list[Rollout] = []
+    t0 = time.time()
     for i in range(0, len(prompts), gen_batch):
         chunk = prompts[i:i + gen_batch]
         comps = generate(policy, [c[2] for c in chunk], gen, tokenizer.eos_ids,
@@ -59,9 +65,11 @@ def collect_rollouts(policy, tokenizer, scorer: TelegramScorer, tasks: list[tupl
         for (p, b, ids), comp in zip(chunk, comps):
             text = tokenizer.decode(strip_eos(comp, tokenizer.eos_ids)).strip()
             rollouts.append(Rollout(p, b, ids, comp, text))
+    t1 = time.time()
     scores = scorer.score([(r.text, r.budget, r.passage) for r in rollouts])
     for r, s in zip(rollouts, scores):
         r.score = s
+    LAST_TIMES.update(t_gen=round(t1 - t0, 2), t_score=round(time.time() - t1, 2))
     return rollouts
 # endregion
 

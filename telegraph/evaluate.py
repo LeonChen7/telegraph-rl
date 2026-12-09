@@ -89,6 +89,7 @@ class BestOfN(Compressor):
         self.base, self.scorer, self.n = base, scorer, n
         self.gen = GenConfig(base.gen.max_new_tokens, temperature, 1.0)
         self.name = f"best-of-{n}"
+        self.samples: list[dict] = []   # every candidate, for later analysis
 
     @torch.no_grad()
     def compress(self, tasks):
@@ -97,9 +98,14 @@ class BestOfN(Compressor):
                               batch_size=self.base.batch_size)
         scores = self.scorer.score([(t, b, p) for t, (p, b) in zip(texts, rep)])
         out = []
-        for i in range(len(tasks)):
+        for i, (p, b) in enumerate(tasks):
             group = list(zip(texts[i * self.n:(i + 1) * self.n], scores[i * self.n:(i + 1) * self.n]))
-            out.append(max(group, key=lambda ts: ts[1].reward)[0])
+            best = max(range(len(group)), key=lambda j: group[j][1].reward)
+            out.append(group[best][0])
+            for j, (t, s) in enumerate(group):
+                self.samples.append({"passage_id": p.id, "budget": b, "sample": j, "chosen": j == best,
+                                     "telegram": t, "words": s.words, "reward": round(s.reward, 4),
+                                     "f1": s.mean_f1, "answers": s.answers})
         return out
 
 
