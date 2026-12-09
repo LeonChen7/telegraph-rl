@@ -72,6 +72,8 @@ def main() -> None:
     ap.add_argument("--min-f1", type=float, default=0.5)
     ap.add_argument("--max-new-tokens", type=int, default=96)
     ap.add_argument("--chunk", type=int, default=16)
+    ap.add_argument("--gen-batch", type=int, default=64)
+    ap.add_argument("--receiver-batch", type=int, default=64)
     ap.add_argument("--out", default="data/sft/train.jsonl")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
@@ -87,7 +89,8 @@ def main() -> None:
     if args.teacher == "self" or args.receiver == "self":
         base, tok = build_model(args.model, device, dtype, args.seed)
         apply_lora(base, 1, 1.0, 0.0, ["q_proj"])   # zero adapter: base_only() is well defined
-    receiver = build_receiver(args.receiver, device, dtype, args.chat_style, policy=base, tokenizer=tok)
+    receiver = build_receiver(args.receiver, device, dtype, args.chat_style, policy=base, tokenizer=tok,
+                              batch_size=args.receiver_batch)
     scorer = TelegramScorer(receiver, RewardConfig())
 
     if args.teacher.startswith("openai:"):
@@ -95,6 +98,8 @@ def main() -> None:
     else:
         if args.teacher == "self":
             tmodel, ttok = base, tok
+        elif args.teacher == args.receiver and hasattr(receiver, "model"):
+            tmodel, ttok = receiver.model, receiver.tok      # same model: load it once
         else:
             tmodel, ttok = build_model(args.teacher.split(":", 1)[1], device, dtype, args.seed)
         gen = GenConfig(args.max_new_tokens, args.temperature, 0.95)
@@ -102,9 +107,10 @@ def main() -> None:
         def teach(chunk):
             prompts = [chat_prompt(CLERK_SYSTEM, clerk_user(p.context, b), args.chat_style)
                        for p, b in chunk for _ in range(args.k)]
-            return generate_text(tmodel, ttok, prompts, gen)
+            return generate_text(tmodel, ttok, prompts, gen, batch_size=args.gen_batch)
 
     rows, seen = [], 0
+    per_budget = {b: [0, 0] for b in budgets}      # kept, seen
     for i in range(0, len(tasks), args.chunk):
         chunk = tasks[i:i + args.chunk]
         texts = teach(chunk)
@@ -114,12 +120,16 @@ def main() -> None:
             cands = list(zip(texts[j * args.k:(j + 1) * args.k], scores[j * args.k:(j + 1) * args.k]))
             text, s = max(cands, key=lambda c: c[1].reward)
             seen += 1
+            per_budget[b][1] += 1
             if not s.over_budget and s.words > 0 and (s.mean_f1 or 0) >= args.min_f1:
+                per_budget[b][0] += 1
                 rows.append({"context": p.context, "budget": b, "telegram": text,
                              "passage_id": p.id, "reward": round(s.reward, 4), "words": s.words})
         print(f"[sft-data] kept {len(rows)}/{seen}  receiver calls {receiver.calls}", flush=True)
     write_jsonl(args.out, rows)
-    print(json.dumps({"kept": len(rows), "seen": seen, "out": args.out}))
+    print(json.dumps({"kept": len(rows), "seen": seen, "out": args.out,
+                      "kept_per_budget": {str(b): f"{k}/{n}" for b, (k, n) in per_budget.items()},
+                      "receiver_calls": receiver.calls}))
 
 
 if __name__ == "__main__":

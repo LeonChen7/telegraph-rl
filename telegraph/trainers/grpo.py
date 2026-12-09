@@ -3,6 +3,8 @@ baseline, push up the above-average ones with PPO's clipped objective."""
 
 from __future__ import annotations
 
+import time
+
 import torch
 
 from ..config import GRPOConfig
@@ -17,16 +19,19 @@ from .common import (make_optimizer, make_scaler, micro_batches, optimizer_step,
 def train_grpo(cfg: GRPOConfig) -> dict:
     env = setup(cfg)
     params = trainable(env)
-    opt, sched = make_optimizer(params, cfg, cfg.steps)
+    # one optimiser step per inner epoch, so the schedule spans steps * inner_epochs
+    opt, sched = make_optimizer(params, cfg, cfg.steps * cfg.inner_epochs)
     scaler = make_scaler(env)
     last = run_eval(env, 0)
 
     for step in range(1, cfg.steps + 1):
+        t0 = time.time()
         # region: grpo-step
         # 1) rollouts: G telegrams for each of N (passage, budget) prompts
         tasks = sample_tasks(env.train, cfg.budgets, cfg.batch_prompts, env.rng)
         rollouts = collect_rollouts(env.policy, env.tokenizer, env.scorer, tasks, cfg.group_size,
-                                    env.gen_config(), cfg.chat_style, env.generator)
+                                    env.gen_config(), cfg.chat_style, env.generator,
+                                    gen_batch=cfg.gen_batch)
         rewards = torch.tensor([r.reward for r in rollouts], dtype=torch.float32)
         # 2) advantages: compare each telegram with its own group only
         adv = group_advantages(rewards, cfg.group_size, cfg.scale_rewards)
@@ -66,7 +71,8 @@ def train_grpo(cfg: GRPOConfig) -> dict:
         if step % cfg.log_every == 0:
             env.log.log({"step": step, **rollout_stats(rollouts), **agg_stats,
                          "zero_std_groups": zero_std, "grad_norm": norm,
-                         "lr": sched.get_last_lr()[0], "receiver_calls": env.scorer.receiver.calls})
+                         "lr": sched.get_last_lr()[0], "receiver_calls": env.scorer.calls,
+                         "sec": round(time.time() - t0, 2)})
         if step % cfg.eval_every == 0 or step == cfg.steps:
             last = run_eval(env, step)
             env.log.log(last)

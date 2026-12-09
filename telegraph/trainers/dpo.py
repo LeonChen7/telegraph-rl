@@ -3,6 +3,7 @@ train with a classification-style loss. No sampling during training."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import torch
@@ -26,7 +27,7 @@ def build_pairs(env, cfg: DPOConfig) -> list[dict]:
     for chunk in [tasks[i:i + 16] for i in range(0, len(tasks), 16)]:
         rollouts = collect_rollouts(env.policy, env.tokenizer, env.scorer, chunk,
                                     cfg.samples_per_prompt, env.gen_config(), cfg.chat_style,
-                                    env.generator)
+                                    env.generator, gen_batch=cfg.gen_batch)
         k = cfg.samples_per_prompt
         for g in range(len(chunk)):
             group = sorted(rollouts[g * k:(g + 1) * k], key=lambda r: r.reward)
@@ -47,10 +48,12 @@ def train_dpo(cfg: DPOConfig) -> dict:
     if path.exists():
         pairs = read_jsonl(path)
     else:
+        t0 = time.time()
         pairs = build_pairs(env, cfg)
         write_jsonl(path, pairs)
-    print(f"[dpo] {len(pairs)} preference pairs, receiver calls so far "
-          f"{env.scorer.receiver.calls}", flush=True)
+        print(f"[dpo] built pairs in {time.time() - t0:.0f}s", flush=True)
+    print(f"[dpo] {len(pairs)} preference pairs, receiver calls for pairs "
+          f"{env.scorer.calls}", flush=True)
     if not pairs:
         raise RuntimeError("no preference pairs: lower min_margin or sample more")
 
@@ -68,6 +71,7 @@ def train_dpo(cfg: DPOConfig) -> dict:
             n_micro = (len(batch) + cfg.micro_batch - 1) // cfg.micro_batch
             stats: dict[str, float] = {}
             env.policy.train()
+            t0 = time.time()
             for mb in micro_batches(batch, cfg.micro_batch):
                 # region: dpo-step
                 # chosen and rejected share one forward pass: [c1..cn, r1..rn]
@@ -87,7 +91,7 @@ def train_dpo(cfg: DPOConfig) -> dict:
             step += 1
             if step % cfg.log_every == 0:
                 env.log.log({"step": step, **stats, "grad_norm": norm, "lr": sched.get_last_lr()[0],
-                             "receiver_calls": env.scorer.receiver.calls})
+                             "receiver_calls": env.scorer.calls, "sec": round(time.time() - t0, 2)})
             if step % cfg.eval_every == 0 or step == total:
                 last = run_eval(env, step)
                 env.log.log(last)

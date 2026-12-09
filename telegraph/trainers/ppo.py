@@ -9,6 +9,8 @@ Differences from GRPO, all in one place:
 
 from __future__ import annotations
 
+import time
+
 import torch
 import torch.nn as nn
 
@@ -50,16 +52,17 @@ def train_ppo(cfg: PPOConfig) -> dict:
     params = trainable(env)
     opt, sched = make_optimizer([{"params": params, "lr": cfg.lr},
                                  {"params": list(vhead.parameters()), "lr": cfg.value_lr}],
-                                cfg, cfg.steps)
+                                cfg, cfg.steps * cfg.ppo_epochs)   # one optimiser step per epoch
     scaler = make_scaler(env)
     all_params = params + list(vhead.parameters())
     last = run_eval(env, 0)
 
     for step in range(1, cfg.steps + 1):
+        t0 = time.time()
         tasks = sample_tasks(env.train, cfg.budgets, cfg.batch_prompts, env.rng)
         rollouts = collect_rollouts(env.policy, env.tokenizer, env.scorer, tasks,
                                     cfg.samples_per_prompt, env.gen_config(), cfg.chat_style,
-                                    env.generator)
+                                    env.generator, gen_batch=cfg.gen_batch)
         # region: ppo-step
         cached = []
         env.policy.eval()
@@ -103,7 +106,8 @@ def train_ppo(cfg: PPOConfig) -> dict:
         if step % cfg.log_every == 0:
             env.log.log({"step": step, **rollout_stats(rollouts), **stats, "kl": kl,
                          "explained_var": expl_var.item(), "grad_norm": norm,
-                         "receiver_calls": env.scorer.receiver.calls})
+                         "lr": sched.get_last_lr()[0],
+                         "receiver_calls": env.scorer.calls, "sec": round(time.time() - t0, 2)})
         if step % cfg.eval_every == 0 or step == cfg.steps:
             last = run_eval(env, step)
             env.log.log(last)

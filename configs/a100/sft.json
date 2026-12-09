@@ -25,5 +25,6 @@
   "steps": 0,
   "lr": 0.0002,
   "batch_prompts": 32,
-  "out_dir": "runs/a100-sft"
+  "out_dir": "runs/a100-sft",
+  "gen_batch": 128
 }

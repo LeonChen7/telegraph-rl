@@ -46,6 +46,7 @@ class CommonConfig:
     max_new_tokens: int = 64
     temperature: float = 1.0
     top_p: float = 1.0
+    gen_batch: int = 64              # sequences per generate() call during rollouts
     # ---- logging -------------------------------------------------------
     out_dir: str = "runs/debug"
     log_every: int = 1

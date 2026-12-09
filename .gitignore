@@ -2,11 +2,12 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
-runs/
-results/
-logs/
-data/squad/
-data/sft/
+# no trailing slash: on Colab these are symlinks into Google Drive
+runs
+results
+logs
+data/squad*
+data/sft
 !data/demo/
 *.pt
 .DS_Store

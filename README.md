@@ -45,13 +45,16 @@ bash scripts/mac.sh grpo         # also: dpo, ppo
 bash scripts/mac.sh eval
 ```
 
-**A100:** the default CUDA build of PyTorch works. Training runs in bf16 (no loss scaling) with TF32 for the remaining fp32 matmuls. The configs fit a 40 GB card; on 80 GB, raise `micro_batch` / `receiver_batch`. `bash scripts/a100.sh` runs every stage (data → step 0 → SFT data → SFT → GRPO/DPO/PPO → eval); RL stages run 3 seeds spread over the visible GPUs:
+**A100:** the default CUDA build of PyTorch works. Training runs in bf16 (no loss scaling) with TF32 for the remaining fp32 matmuls; the configs fit a 40 GB card. `bash scripts/a100.sh` runs the main experiment stage by stage (data → step 0 → SFT data → SFT → GRPO/DPO/PPO → eval → export). Every stage skips work that is already finished, so after a crash or disconnect you rerun the same command.
 
 ```bash
-bash scripts/a100.sh grpo                                          # seeds 0 1 2
-SEEDS="0 1 2 3 4" GPUS="0 1" bash scripts/a100.sh ppo             # pick seeds and GPUs
-bash scripts/a100.sh grpo scale_rewards=false out_dir=runs/a100-drgrpo   # ablation overrides
+bash scripts/a100.sh calib                                        # 10 GRPO steps: seconds per step, to budget the run
+bash scripts/a100.sh grpo                                         # seeds 0 1 2, spread over the visible GPUs
+SEEDS="0 1 2 3 4" GPUS="0 1" bash scripts/a100.sh ppo            # pick seeds and GPUs
+bash scripts/a100.sh ablate                                       # 1-seed ablations: no SFT, Dr. GRPO, glue_guard, soft gate
 ```
+
+On Google Colab, [`notebooks/colab_a100.ipynb`](notebooks/colab_a100.ipynb) runs the same stages one cell at a time and keeps data, runs and results in Google Drive.
 
 Any config value can be overridden on the command line:
 
@@ -75,6 +78,7 @@ telegraph/
   trainers/         sft.py grpo.py dpo.py ppo.py common.py
   evaluate.py       truncate / prompting / oracle best-of-N / LLMLingua-2 baselines, eval loop
 scripts/            prepare_data, make_sft_data, train, evaluate, smoke.sh, mac.sh, a100.sh
+notebooks/          colab_a100.ipynb: the A100 run on Google Colab
 configs/            smoke/ mac/ a100/
 data/demo/          10 fictional passages × 5 questions, with hand-written 12/20/30-word reference telegrams
 tests/              unit tests and end-to-end trainer tests

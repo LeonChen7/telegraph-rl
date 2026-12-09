@@ -29,8 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import torch  # noqa: E402
 
 from telegraph.data import load_passages  # noqa: E402
-from telegraph.evaluate import (BestOfN, FixedTelegrams, FullText, LLMLingua2,  # noqa: E402
-                                PolicyCompressor, Truncate, evaluate, markdown_table)
+from telegraph.evaluate import (BestOfN, Compressor, FixedTelegrams, FullText,  # noqa: E402
+                                LLMLingua2, PolicyCompressor, Truncate, evaluate, markdown_table)
 from telegraph.generation import GenConfig  # noqa: E402
 from telegraph.lora import apply_lora, load_for_inference  # noqa: E402
 from telegraph.model import build_model  # noqa: E402
@@ -76,41 +76,56 @@ def main() -> None:
         apply_lora(base, 1, 1.0, 0.0, ["q_proj"])
     gen = GenConfig(args.max_new_tokens, 0.0, 1.0)
 
-    results = []
+    def make(m: str, scorer: TelegramScorer):
+        if m == "full":
+            return FullText()
+        if m == "truncate":
+            return Truncate()
+        if m == "reference":
+            table = {(p.id, int(b)): t for p in passages
+                     for b, t in p.meta.get("reference", {}).items()}
+            return FixedTelegrams(table)
+        if m in ("prompt", "caveman"):
+            return PolicyCompressor(base, tok, args.chat_style, variant=m if m == "caveman" else "clerk",
+                                    gen=gen, name=m)
+        if m.startswith("bestof"):
+            n = int(m.split(":")[1]) if ":" in m else 8
+            return BestOfN(PolicyCompressor(base, tok, args.chat_style, gen=gen), scorer, n)
+        if m.startswith("adapter:"):
+            adir = m.split(":", 1)[1]
+            model, tok2 = build_model(args.model, device, dtype, args.seed)
+            load_for_inference(model, adir)
+            return PolicyCompressor(model, tok2, args.chat_style, gen=gen,
+                                    name=f"adapter:{Path(adir).parent.name}/{Path(adir).name}")
+        if m == "llmlingua":
+            return LLMLingua2("cuda" if device.type == "cuda" else "cpu")
+        raise ValueError(m)
+
+    # Telegrams are written ONCE per method (with the first receiver for best-of-n,
+    # whose selection needs a reward) and then scored by every receiver: that is
+    # what makes the receiver-transfer comparison like-for-like.
+    results, cache = [], {}
     for rspec in [r for r in args.receivers.split(",") if r]:
         receiver = build_receiver(rspec, device, dtype, args.chat_style, policy=base, tokenizer=tok)
         scorer = TelegramScorer(receiver, RewardConfig(glue_guard=args.glue_guard,
                                                        query_over_budget=True))
         for m in methods:
-            if m == "full":
-                comp = FullText()
-            elif m == "truncate":
-                comp = Truncate()
-            elif m == "reference":
-                table = {(p.id, int(b)): t for p in passages
-                         for b, t in p.meta.get("reference", {}).items()}
-                comp = FixedTelegrams(table)
-            elif m in ("prompt", "caveman"):
-                comp = PolicyCompressor(base, tok, args.chat_style, variant=m if m == "caveman" else "clerk",
-                                        gen=gen, name=m)
-            elif m.startswith("bestof"):
-                n = int(m.split(":")[1]) if ":" in m else 8
-                comp = BestOfN(PolicyCompressor(base, tok, args.chat_style, gen=gen), scorer, n)
-            elif m.startswith("adapter:"):
-                adir = m.split(":", 1)[1]
-                model, tok2 = build_model(args.model, device, dtype, args.seed)
-                load_for_inference(model, adir)
-                comp = PolicyCompressor(model, tok2, args.chat_style, gen=gen,
-                                        name=f"adapter:{Path(adir).parent.name}/{Path(adir).name}")
-            elif m == "llmlingua":
-                comp = LLMLingua2("cuda" if device.type == "cuda" else "cpu")
+            if m in cache:
+                name, texts = cache[m]
+                comp = Compressor()
+                comp.name = name
+                res = evaluate(comp, tasks, scorer, texts=texts)
             else:
-                raise ValueError(m)
-            res = evaluate(comp, tasks, scorer)
+                comp = make(m, scorer)
+                texts = comp.compress(tasks)
+                cache[m] = (comp.name, texts)
+                res = evaluate(comp, tasks, scorer, texts=texts)
+                del comp
             results.append(res)
             print(f"[eval] {res['method']} x {res['receiver']}: {json.dumps(res['overall'])}", flush=True)
             if device.type == "cuda":
                 torch.cuda.empty_cache()
+        del receiver, scorer
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

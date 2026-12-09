@@ -22,7 +22,8 @@ import torch
 from .data import Passage
 from .generation import GenConfig, generate_text
 from .metrics import best_f1, normalize, words
-from .prompts import RECEIVER_SYSTEM, chat_prompt, receiver_user
+from .prompts import (CLOSED_BOOK_SYSTEM, CLOSED_BOOK_USER, RECEIVER_SYSTEM, chat_prompt,
+                      receiver_user)
 
 
 @dataclass
@@ -37,6 +38,12 @@ class Receiver:
 
     def __init__(self) -> None:
         self.calls = 0   # how many questions were asked: the "reward-query budget"
+        self.closed_book = False   # True: ask from memory, no telegram (data cleaning only)
+
+    def _messages(self, r: "ReceiverRequest") -> tuple[str, str]:
+        if self.closed_book:
+            return CLOSED_BOOK_SYSTEM, CLOSED_BOOK_USER.format(question=r.question)
+        return RECEIVER_SYSTEM, receiver_user(r.telegram, r.question)
 
     def answer(self, reqs: list[ReceiverRequest]) -> list[str]:
         self.calls += len(reqs)
@@ -83,8 +90,7 @@ class ModelReceiver(Receiver):
         self.name = name
 
     def _answer(self, reqs):
-        prompts = [chat_prompt(RECEIVER_SYSTEM, receiver_user(r.telegram, r.question), self.style)
-                   for r in reqs]
+        prompts = [chat_prompt(*self._messages(r), self.style) for r in reqs]
         texts = generate_text(self.model, self.tok, prompts, self.gen, batch_size=self.batch_size)
         return [t.splitlines()[0].strip() if t.strip() else "unknown" for t in texts]
 
@@ -124,10 +130,10 @@ class OpenAIReceiver(Receiver):
         self.name = f"openai:{model}"
 
     def _one(self, r: ReceiverRequest) -> str:
+        system, user = self._messages(r)
         resp = self.client.chat.completions.create(
             model=self.model, temperature=0.0, max_tokens=self.max_tokens,
-            messages=[{"role": "system", "content": RECEIVER_SYSTEM},
-                      {"role": "user", "content": receiver_user(r.telegram, r.question)}],
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         )
         text = (resp.choices[0].message.content or "").strip()
         return text.splitlines()[0] if text else "unknown"
@@ -169,9 +175,17 @@ def closed_book_filter(passages: list[Passage], receiver: Receiver, threshold: f
     If the receiver already knows "who walked on the moon in 1969", that
     question rewards every telegram equally (even an empty one) and teaches
     nothing about compression. It only adds noise to the reward.
+
+    The probe asks from memory (CLOSED_BOOK_SYSTEM). With the training prompt
+    ("use ONLY the telegram") an obedient model would answer "unknown" and the
+    filter would miss exactly the knowledge that can leak into the reward.
     """
     reqs = [ReceiverRequest("", qa.question, qa.answers) for p in passages for qa in p.qas]
-    answers = iter(receiver.answer(reqs))
+    receiver.closed_book = True
+    try:
+        answers = iter(receiver.answer(reqs))
+    finally:
+        receiver.closed_book = False
     kept, dropped_q = [], 0
     for p in passages:
         qas = []

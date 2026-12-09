@@ -26,5 +26,6 @@
   "batch_prompts": 16,
   "group_size": 8,
   "kl_coef": 0.02,
-  "out_dir": "runs/a100-grpo"
+  "out_dir": "runs/a100-grpo",
+  "gen_batch": 128
 }

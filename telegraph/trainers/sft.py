@@ -8,6 +8,8 @@ the region where the hard-gated RL reward is non-zero most of the time.
 
 from __future__ import annotations
 
+import time
+
 from ..config import SFTConfig
 from ..losses import sft_loss
 from ..rollout import clerk_prompt_ids, collate, completion_logprobs
@@ -45,6 +47,7 @@ def train_sft(cfg: SFTConfig) -> dict:
             batch = [examples[j] for j in order[i:i + cfg.batch_prompts]]
             n_micro = (len(batch) + cfg.micro_batch - 1) // cfg.micro_batch
             loss_sum = 0.0
+            t0 = time.time()
             for mb in micro_batches(batch, cfg.micro_batch):
                 b = collate([p for p, _ in mb], [c for _, c in mb], env.tokenizer.pad_id, env.device)
                 # region: sft-step
@@ -57,7 +60,7 @@ def train_sft(cfg: SFTConfig) -> dict:
             step += 1
             if step % cfg.log_every == 0:
                 env.log.log({"step": step, "loss": loss_sum, "grad_norm": norm,
-                             "lr": sched.get_last_lr()[0]})
+                             "lr": sched.get_last_lr()[0], "sec": round(time.time() - t0, 2)})
             if step % cfg.eval_every == 0 or step == total:
                 last = run_eval(env, step)
                 env.log.log(last)

@@ -124,16 +124,20 @@ class LLMLingua2(Compressor):
 
 # region: evaluate
 def evaluate(compressor: Compressor, tasks: list[Task], scorer: TelegramScorer,
-             keep_rows: bool = True) -> dict:
+             keep_rows: bool = True, texts: list[str] | None = None) -> dict:
     """Run a method on every (passage, budget) and summarise per budget.
 
     over_budget  : fraction of telegrams breaking the budget (lower is better)
     f1           : mean receiver F1, whether or not the budget was kept
     reward       : gated score -- the number we actually optimise
     ratio        : telegram words / passage words
+
+    Pass ``texts`` to score telegrams written earlier (e.g. the same telegrams
+    under another receiver) without generating them again.
     """
     calls0 = scorer.receiver.calls
-    texts = compressor.compress(tasks)
+    if texts is None:
+        texts = compressor.compress(tasks)
     scores: list[Score] = scorer.score([(t, b, p) for t, (p, b) in zip(texts, tasks)])
     by_budget: dict[int, list] = defaultdict(list)
     rows = []

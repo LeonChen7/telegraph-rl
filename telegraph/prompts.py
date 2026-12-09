@@ -28,6 +28,15 @@ RECEIVER_SYSTEM = (
 )
 
 RECEIVER_USER = "TELEGRAM: {telegram}\nQUESTION: {question}"
+
+# Closed-book probe for data cleaning: may the receiver answer from memory alone?
+# It must NOT be told to rely on a telegram, or an instruction-following model
+# will just say "unknown" and hide what it has memorised.
+CLOSED_BOOK_SYSTEM = (
+    "Answer the question from your own knowledge. "
+    "Reply with just the answer (a few words), not a sentence."
+)
+CLOSED_BOOK_USER = "QUESTION: {question}"
 # endregion
 
 NO_TELEGRAM = "(no telegram received)"

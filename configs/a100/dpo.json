@@ -21,12 +21,12 @@
   "save_every": 100,
   "micro_batch": 16,
   "init_adapter": "runs/a100-sft/final",
-  "steps": 400,
   "lr": 5e-06,
   "batch_prompts": 32,
   "pair_prompts": 6400,
   "samples_per_prompt": 8,
   "beta": 0.1,
   "epochs": 1,
-  "out_dir": "runs/a100-dpo"
+  "out_dir": "runs/a100-dpo",
+  "gen_batch": 128
 }

@@ -68,6 +68,7 @@ class TelegramScorer:
 
     def __init__(self, receiver: Receiver, cfg: RewardConfig):
         self.receiver, self.cfg = receiver, cfg
+        self.calls = 0   # questions asked through THIS scorer (train and eval scorers share a receiver)
 
     def score(self, items: list[tuple[str, int, Passage]]) -> list[Score]:
         counts = [effective_word_count(t, self.cfg) for t, _, _ in items]
@@ -75,6 +76,7 @@ class TelegramScorer:
                for n, (_, b, _) in zip(counts, items)]
         reqs = [ReceiverRequest(t, qa.question, qa.answers)
                 for (t, _, p), a in zip(items, ask) if a for qa in p.qas]
+        self.calls += len(reqs)
         answers = iter(self.receiver.answer(reqs) if reqs else [])
         scores = []
         for (t, b, p), n, a in zip(items, counts, ask):
