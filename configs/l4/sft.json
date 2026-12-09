@@ -1,0 +1,30 @@
+{
+  "model": "Qwen/Qwen3-0.6B",
+  "chat_style": "qwen3",
+  "device": "cuda",
+  "dtype": "bf16",
+  "train_path": "data/squad-l4/train.jsonl",
+  "eval_path": "data/squad-l4/test.jsonl",
+  "budgets": [
+    12,
+    20,
+    30
+  ],
+  "receiver": "local:Qwen/Qwen3-1.7B",
+  "receiver_batch": 128,
+  "lora_r": 32,
+  "lora_alpha": 64,
+  "max_new_tokens": 64,
+  "eval_every": 100,
+  "eval_size": 100,
+  "probe_size": 6,
+  "save_every": 100,
+  "micro_batch": 8,
+  "sft_path": "data/sft/l4.jsonl",
+  "epochs": 2,
+  "steps": 0,
+  "lr": 0.0002,
+  "batch_prompts": 32,
+  "out_dir": "runs/l4-sft",
+  "gen_batch": 64
+}

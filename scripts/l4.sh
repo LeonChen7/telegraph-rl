@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Main GPU tier: one NVIDIA L4 (24 GB, bf16), e.g. on Google Colab.
+# Clerk = Qwen3-0.6B + LoRA, training receiver = frozen Qwen3-1.7B, SFT teacher = Qwen3-4B.
+# Receiver transfer scores the same telegrams with a weaker (the clerk's own base) and a
+# stronger (Qwen3-4B) reader. Stages and options: see scripts/_pipeline.sh.
+#
+#   bash scripts/l4.sh calib      # seconds per GRPO step
+#   bash scripts/l4.sh            # the main experiment
+#   bash scripts/l4.sh ablate     # 1-seed ablations
+export TIER=l4
+export MODEL=Qwen/Qwen3-0.6B
+export RECEIVER=local:Qwen/Qwen3-1.7B
+export TEACHER=local:Qwen/Qwen3-4B
+export EVAL_RECEIVERS="$RECEIVER,self,local:Qwen/Qwen3-4B"
+export GEN_BATCH=${GEN_BATCH:-64}
+export RECEIVER_BATCH=${RECEIVER_BATCH:-128}
+exec bash "$(dirname "$0")/_pipeline.sh" "$@"

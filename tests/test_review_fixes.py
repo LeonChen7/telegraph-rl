@@ -68,3 +68,19 @@ def test_ppo_lr_schedule_spans_all_epochs(tmp_path):
     # cosine to 10% is reached only at the very end, not halfway through
     assert lrs[1] > 0.5 * cfg.lr
     assert abs(lrs[-1] - 0.1 * cfg.lr) < 0.05 * cfg.lr
+
+
+def test_every_config_file_loads():
+    """A typo in any tier's config would otherwise only show up on the GPU."""
+    from pathlib import Path
+
+    from telegraph.config import DPOConfig, GRPOConfig, SFTConfig
+    from telegraph.utils import load_config
+
+    classes = {"sft": SFTConfig, "grpo": GRPOConfig, "dpo": DPOConfig, "ppo": PPOConfig}
+    files = sorted(Path("configs").glob("*/*.json"))
+    assert {f.parent.name for f in files} >= {"smoke", "mac", "l4", "a100"}
+    for f in files:
+        cfg = load_config(classes[f.stem], str(f))
+        if f.parent.name != "smoke":
+            assert cfg.out_dir.startswith(f"runs/{f.parent.name}-"), f

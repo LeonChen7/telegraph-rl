@@ -30,6 +30,7 @@ def main() -> None:
     ap.add_argument("--max-words", type=int, default=200)
     ap.add_argument("--min-qas", type=int, default=3)
     ap.add_argument("--closed-book", default="", help="receiver spec for the closed-book filter")
+    ap.add_argument("--receiver-batch", type=int, default=64)
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
@@ -47,7 +48,8 @@ def main() -> None:
             from telegraph.utils import resolve_device, resolve_dtype
 
             device = resolve_device("auto")
-            receiver = build_receiver(args.closed_book, device, resolve_dtype("auto", device))
+            receiver = build_receiver(args.closed_book, device, resolve_dtype("auto", device),
+                                      batch_size=args.receiver_batch)
             kept, cb = closed_book_filter(kept, receiver)
             stats[f"{name}_closed_book"] = cb
             kept = kept[:n]

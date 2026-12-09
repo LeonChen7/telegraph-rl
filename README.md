@@ -27,7 +27,8 @@ Same code everywhere; only the config changes.
 |---|---|---|---|---|
 | **smoke** | any CPU | 0.2M random model → keyword matcher | pipeline check, ~30 s | `bash scripts/smoke.sh` |
 | **mac** | Apple silicon MacBook | Qwen3-0.6B → itself with LoRA off (no extra memory) | real training on a laptop | `bash scripts/mac.sh` |
-| **a100** | NVIDIA A100, bf16 | Qwen3-1.7B → frozen Qwen3-4B | final numbers, 3 seeds over the GPUs | `bash scripts/a100.sh` |
+| **l4** | one NVIDIA L4, 24 GB (e.g. Colab) | Qwen3-0.6B → frozen Qwen3-1.7B | the main results: 3 seeds per algorithm | `bash scripts/l4.sh` |
+| **a100** | NVIDIA A100, ≥ 40 GB | Qwen3-1.7B → frozen Qwen3-4B | scale-up: the same experiment with a bigger pair | `bash scripts/a100.sh` |
 
 ## Quick start
 
@@ -45,16 +46,19 @@ bash scripts/mac.sh grpo         # also: dpo, ppo
 bash scripts/mac.sh eval
 ```
 
-**A100:** the default CUDA build of PyTorch works. Training runs in bf16 (no loss scaling) with TF32 for the remaining fp32 matmuls; the configs fit a 40 GB card. `bash scripts/a100.sh` runs the main experiment stage by stage (data → step 0 → SFT data → SFT → GRPO/DPO/PPO → eval → export). Every stage skips work that is already finished, so after a crash or disconnect you rerun the same command.
+**GPU (`l4` and `a100`):** the default CUDA build of PyTorch works; training runs in bf16 (no loss scaling). Both scripts run the same stages: data → step 0 → SFT data → SFT → GRPO/DPO/PPO → eval → export. Every stage skips work that is already finished, so after a crash or disconnect you rerun the same command.
 
 ```bash
-bash scripts/a100.sh calib                                        # 10 GRPO steps: seconds per step, to budget the run
-bash scripts/a100.sh grpo                                         # seeds 0 1 2, spread over the visible GPUs
-SEEDS="0 1 2 3 4" GPUS="0 1" bash scripts/a100.sh ppo            # pick seeds and GPUs
-bash scripts/a100.sh ablate                                       # 1-seed ablations: no SFT, Dr. GRPO, glue_guard, soft gate
+bash scripts/l4.sh calib                       # 10 GRPO steps: seconds per step
+bash scripts/l4.sh                             # the whole main experiment
+bash scripts/l4.sh grpo                        # one stage (seeds 0 1 2)
+SEEDS="0 1 2 3 4" GPUS="0 1" bash scripts/l4.sh ppo
+bash scripts/l4.sh ablate                      # no SFT, Dr. GRPO, glue_guard, soft gate
 ```
 
-On Google Colab, [`notebooks/colab_a100.ipynb`](notebooks/colab_a100.ipynb) runs the same stages one cell at a time and keeps data, runs and results in Google Drive.
+On the `l4` tier the SFT data comes from a Qwen3-4B teacher, and the final evaluation scores the same telegrams with a weaker reader (the clerk's own base model) and a stronger one (Qwen3-4B) as well as the training receiver.
+
+On Google Colab, [`notebooks/colab.ipynb`](notebooks/colab.ipynb) picks the tier from the GPU it gets, runs the stages one cell at a time, and keeps data, runs and results in Google Drive.
 
 Any config value can be overridden on the command line:
 
@@ -77,9 +81,9 @@ telegraph/
   rollout.py        shared by all trainers: sample + score, collate, completion log-probs
   trainers/         sft.py grpo.py dpo.py ppo.py common.py
   evaluate.py       truncate / prompting / oracle best-of-N / LLMLingua-2 baselines, eval loop
-scripts/            prepare_data, make_sft_data, train, evaluate, smoke.sh, mac.sh, a100.sh
-notebooks/          colab_a100.ipynb: the A100 run on Google Colab
-configs/            smoke/ mac/ a100/
+scripts/            prepare_data, make_sft_data, train, evaluate, smoke.sh, mac.sh, l4.sh, a100.sh
+notebooks/          colab.ipynb: the GPU run on Google Colab
+configs/            smoke/ mac/ l4/ a100/
 data/demo/          10 fictional passages × 5 questions, with hand-written 12/20/30-word reference telegrams
 tests/              unit tests and end-to-end trainer tests
 ```
@@ -88,11 +92,12 @@ tests/              unit tests and end-to-end trainer tests
 
 Results are filled in only from real runs.
 
-1. **Step 0:** over-budget rate and F1 of `prompt` / `caveman`. If prompting already holds the budget, there is no case for RL.
-2. **Main table:** SFT, SFT+GRPO, SFT+DPO, SFT+PPO and GRPO without SFT, 3 seeds each, same SFT start, same receiver-call budget.
-3. **Ablations:** `scale_rewards=false` (Dr. GRPO), `loss_agg=seq-mean|constant`, `glue_guard=true`, `gate=soft`.
-4. **Receiver transfer:** score the same telegrams with 2–3 different receivers.
-5. **Reward-hacking log:** each hack observed, the curve that revealed it, and the fix.
+1. **Step 0:** over-budget rate and F1 of `prompt` / `caveman` against `truncate`, the full passage and an oracle best-of-8. If prompting already holds the budget, there is no case for RL.
+2. **Main table (`l4`):** SFT, SFT+GRPO, SFT+DPO and SFT+PPO, 3 seeds each, same SFT start, same number of sampled telegrams.
+3. **Ablations (GRPO, 1 seed):** no SFT, `scale_rewards=false` (Dr. GRPO), `glue_guard=true`, `gate=soft`.
+4. **Receiver transfer:** the same telegrams scored by the training receiver (Qwen3-1.7B), a weaker one (the clerk's own base) and a stronger one (Qwen3-4B).
+5. **Scale-up (`a100`, optional):** the same pipeline with Qwen3-1.7B → Qwen3-4B.
+6. **Reward-hacking log:** each hack observed, the curve that revealed it, and the fix.
 
 Numbers so far (demo set, `lexical` receiver): truncation reaches F1 0.12 / 0.21 / 0.40 at 12 / 20 / 30 words; the hand-written reference telegrams reach 0.83 / 0.97 / 0.98.
 
