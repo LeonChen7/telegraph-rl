@@ -95,7 +95,8 @@ def setup(cfg: CommonConfig, echo: bool = True) -> Env:
     rng = random.Random(cfg.seed)
     eval_subset = ev[: cfg.eval_size]
     probes = ev[: cfg.probe_size]
-    gen = torch.Generator(device=device if device.type == "cuda" else "cpu").manual_seed(cfg.seed)
+    gen_device = torch.device("cuda", torch.cuda.current_device()) if device.type == "cuda" else "cpu"
+    gen = torch.Generator(device=gen_device).manual_seed(cfg.seed)
     log = JsonlLogger(out / "metrics.jsonl", echo=echo)
     evo = JsonlLogger(out / "evolution.jsonl", echo=False)
     print(f"[setup] device={device} dtype={dtype} params={count_parameters(policy):,} "

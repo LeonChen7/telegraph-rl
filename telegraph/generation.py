@@ -41,9 +41,11 @@ def sample_from_logits(logits: torch.Tensor, temperature: float = 1.0, top_p: fl
         sorted_p[(cum - sorted_p) >= top_p] = 0.0
         probs = torch.zeros_like(probs).scatter(-1, idx, sorted_p)
         probs = probs / probs.sum(-1, keepdim=True)
-    if generator is not None and generator.device != probs.device:
-        # e.g. Apple MPS tensors with a CPU generator: sample on CPU, reproducibly
-        return torch.multinomial(probs.cpu(), 1, generator=generator).squeeze(-1).to(probs.device)
+    if generator is not None and generator.device.type != probs.device.type:
+        # e.g. Apple MPS tensors with a CPU generator: sample where the generator lives.
+        # Compare device *types*: a generator made with device="cuda" reports "cuda" while
+        # the tensors report "cuda:0", and that is the same device.
+        return torch.multinomial(probs.to(generator.device), 1, generator=generator).squeeze(-1).to(probs.device)
     return torch.multinomial(probs, 1, generator=generator).squeeze(-1)
 # endregion
 
