@@ -74,6 +74,7 @@ Everything needed for case studies stays on disk (on Colab: in Google Drive).
 | `runs/<run>/eval.jsonl`, `eval_rows.jsonl.gz` | held-out metrics per budget at every eval, and every held-out telegram behind them |
 | `runs/<run>/pairs.jsonl` | DPO's chosen/rejected telegrams with their rewards (all samples behind them are in `rollouts.jsonl.gz`) |
 | `runs/<run>/step-*/`, `final/` | LoRA adapters (+ PPO value head) |
+| `runs/<run>/ckpt/state.pt` | full training state every 25 steps (adapter, optimizer, LR schedule, RNG). Re-running the same command after a disconnect continues from it with the same result as an uninterrupted run; deleted once `final/` is saved |
 | `data/sft/<tier>.jsonl`, `<tier>.candidates.jsonl.gz` | the kept SFT demonstrations, and every teacher sample with its score |
 | `results/eval/*.json` | final evaluation: every telegram of every method × receiver, with answers (and all best-of-n candidates) |
 

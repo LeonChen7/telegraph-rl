@@ -12,8 +12,8 @@ from ..data import sample_tasks
 from ..lora import disable_lora
 from ..losses import grpo_loss, group_advantages
 from ..rollout import LAST_TIMES, collate, collect_rollouts, completion_logprobs, rollout_stats
-from .common import (log_rollouts, make_optimizer, make_scaler, micro_batches, optimizer_step, run_eval,
-                     save, setup, trainable)
+from .common import (finish, log_rollouts, make_optimizer, make_scaler, micro_batches, optimizer_step,
+                     restore, run_eval, save, save_ckpt, setup, trainable)
 
 
 def train_grpo(cfg: GRPOConfig) -> dict:
@@ -22,9 +22,10 @@ def train_grpo(cfg: GRPOConfig) -> dict:
     # one optimiser step per inner epoch, so the schedule spans steps * inner_epochs
     opt, sched = make_optimizer(params, cfg, cfg.steps * cfg.inner_epochs)
     scaler = make_scaler(env)
-    last = run_eval(env, 0)
+    start, extra = restore(env, opt, sched, scaler)
+    last = extra["last"] if start else run_eval(env, 0)
 
-    for step in range(1, cfg.steps + 1):
+    for step in range(start + 1, cfg.steps + 1):
         t0 = time.time()
         # region: grpo-step
         # 1) rollouts: G telegrams for each of N (passage, budget) prompts
@@ -79,5 +80,7 @@ def train_grpo(cfg: GRPOConfig) -> dict:
             env.log.log(last)
         if step % cfg.save_every == 0:
             save(env, f"step-{step}")
+        save_ckpt(env, step, opt, sched, scaler, extra={"last": last})
     save(env, "final")
+    finish(env)
     return last

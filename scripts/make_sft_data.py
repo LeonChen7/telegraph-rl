@@ -16,9 +16,11 @@ Teachers:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import sys
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -58,6 +60,53 @@ def openai_teacher(spec: str, k: int, temperature: float):
     return run
 
 
+def meta_path(cand_path: Path) -> Path:
+    return cand_path.with_name(cand_path.name + ".meta.json")
+
+
+def read_candidates(path: Path) -> list[dict]:
+    """Every complete line, even if the file was cut off mid-write by a dead runtime."""
+    out = []
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except json.JSONDecodeError:   # the half-written last line
+                    break
+    except (EOFError, OSError, zlib.error):    # the half-written last gzip block
+        pass
+    return out
+
+
+def resume(cand_path: Path, meta: dict, tasks, k: int, by_id: dict, rows: list, per_budget: dict) -> int:
+    """Rebuild the kept rows from the candidates already on disk; return how many tasks are done.
+    The teacher's samples after a resume differ from an uninterrupted run (fresh randomness), but
+    every task is still sampled exactly once with the same settings."""
+    mp = meta_path(cand_path)
+    if mp.exists() and json.loads(mp.read_text()) != meta:
+        raise SystemExit(f"{cand_path} was made with other settings ({mp}); pass --fresh to start over")
+    cands = read_candidates(cand_path)
+    done = 0
+    for t, (p, b) in enumerate(tasks):
+        group = cands[t * k:(t + 1) * k]
+        if len(group) < k:
+            break
+        if any((c["passage_id"], c["budget"]) != (p.id, b) for c in group):
+            raise SystemExit(f"{cand_path} does not match these passages/budgets; pass --fresh to start over")
+        done = t + 1
+        per_budget[b][1] += 1
+        for c in group:
+            if c["kept"]:
+                per_budget[b][0] += 1
+                rows.append({"context": by_id[p.id].context, "budget": b, "telegram": c["telegram"],
+                             "passage_id": p.id, "reward": c["reward"], "words": c["words"]})
+    # drop the unfinished task(s) at the end, then continue appending
+    with gzip.open(cand_path, "wt", encoding="utf-8") as f:
+        f.write("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cands[:done * k]))
+    return done
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--model", default="tiny", help="base model (needed for teacher/receiver=self)")
@@ -77,6 +126,7 @@ def main() -> None:
     ap.add_argument("--out", default="data/sft/train.jsonl")
     ap.add_argument("--candidates-out", default="", help="every teacher sample (default: <out>.candidates.jsonl.gz)")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--fresh", action="store_true", help="ignore candidates already on disk and start over")
     args = ap.parse_args()
 
     seed_everything(args.seed)
@@ -110,15 +160,24 @@ def main() -> None:
                        for p, b in chunk for _ in range(args.k)]
             return generate_text(tmodel, ttok, prompts, gen, batch_size=args.gen_batch)
 
-    import gzip
-
     cand_path = Path(args.candidates_out or str(Path(args.out).with_suffix("")) + ".candidates.jsonl.gz")
     cand_path.parent.mkdir(parents=True, exist_ok=True)
-    cand_file = gzip.open(cand_path, "wt", encoding="utf-8")
     rows, seen = [], 0
     per_budget = {b: [0, 0] for b in budgets}      # kept, seen
-    for i in range(0, len(tasks), args.chunk):
+    meta = {k: getattr(args, k) for k in ("model", "teacher", "receiver", "chat_style", "data", "budgets",
+                                          "k", "temperature", "min_f1", "max_new_tokens")}
+    if not args.fresh and cand_path.exists():
+        done = resume(cand_path, meta, tasks, args.k, {p.id: p for p in passages}, rows, per_budget)
+        seen = done
+        print(f"[sft-data] resuming after {done}/{len(tasks)} (passage, budget) pairs from {cand_path}",
+              flush=True)
+    else:
+        cand_path.unlink(missing_ok=True)
+    meta_path(cand_path).write_text(json.dumps(meta))
+    for i in range(seen, len(tasks), args.chunk):
         chunk = tasks[i:i + args.chunk]
+        # one gzip member per chunk, closed right away: a crash loses at most this chunk
+        cand_file = gzip.open(cand_path, "at", encoding="utf-8")
         texts = teach(chunk)
         rep = [t for t in chunk for _ in range(args.k)]
         scores = scorer.score([(t, b, p) for t, (p, b) in zip(texts, rep)])
@@ -139,8 +198,8 @@ def main() -> None:
                 per_budget[b][0] += 1
                 rows.append({"context": p.context, "budget": b, "telegram": text,
                              "passage_id": p.id, "reward": round(s.reward, 4), "words": s.words})
+        cand_file.close()
         print(f"[sft-data] kept {len(rows)}/{seen}  receiver calls {receiver.calls}", flush=True)
-    cand_file.close()
     write_jsonl(args.out, rows)
     print(json.dumps({"kept": len(rows), "seen": seen, "out": args.out, "candidates": str(cand_path),
                       "kept_per_budget": {str(b): f"{k}/{n}" for b, (k, n) in per_budget.items()},

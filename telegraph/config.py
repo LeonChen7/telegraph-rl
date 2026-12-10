@@ -54,6 +54,7 @@ class CommonConfig:
     eval_size: int = 32
     probe_size: int = 4              # passages whose telegrams we record over training
     save_every: int = 100
+    ckpt_every: int = 25             # full training state -> <out_dir>/ckpt/ (0 = off)
     log_rollouts: bool = True        # every sampled telegram -> <out_dir>/rollouts.jsonl.gz
 
 

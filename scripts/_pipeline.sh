@@ -44,8 +44,8 @@ train_one() {  # GPU ALGO OUT_DIR [overrides...]
   say "$algo -> $out on GPU $gpu"
   local cmd=(env CUDA_VISIBLE_DEVICES="$gpu" $PY scripts/train.py "$algo" --config "$CONF/$algo.json"
              ${EXTRA[@]+"${EXTRA[@]}"} "$@" out_dir="$out")
-  if (( ${#GPU_LIST[@]} == 1 )); then "${cmd[@]}" 2>&1 | tee "logs/$(basename "$out").log"
-  else "${cmd[@]}" > "logs/$(basename "$out").log" 2>&1; fi
+  if (( ${#GPU_LIST[@]} == 1 )); then "${cmd[@]}" 2>&1 | tee -a "logs/$(basename "$out").log"
+  else "${cmd[@]}" >> "logs/$(basename "$out").log" 2>&1; fi
 }
 
 # seeds of one algorithm, spread over the GPUs
@@ -112,7 +112,7 @@ if run sftdata; then
   if [[ -f data/sft/$TIER.jsonl ]]; then say "skip sftdata"
   else gpu0 $PY scripts/make_sft_data.py --model $MODEL --teacher $TEACHER --receiver $RECEIVER \
          --data $DATA/train.jsonl --limit $SFT_LIMIT --k $SFT_K --gen-batch $SFT_GEN_BATCH --receiver-batch $RECEIVER_BATCH \
-         --out data/sft/$TIER.jsonl 2>&1 | tee logs/$TIER-sftdata.log; fi
+         --out data/sft/$TIER.jsonl 2>&1 | tee -a logs/$TIER-sftdata.log; fi
 fi
 run sft  && train_one "${GPU_LIST[0]}" sft runs/$TIER-sft
 run grpo && sweep grpo

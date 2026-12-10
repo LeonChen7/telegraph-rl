@@ -19,8 +19,8 @@ from ..data import sample_tasks
 from ..lora import disable_lora
 from ..losses import clipped_surrogate, gae, kl_estimate, masked_mean, masked_whiten, value_loss
 from ..rollout import LAST_TIMES, collate, collect_rollouts, completion_logprobs, rollout_stats
-from .common import (log_rollouts, make_optimizer, make_scaler, micro_batches, optimizer_step, run_eval,
-                     save, setup, trainable)
+from .common import (finish, log_rollouts, make_optimizer, make_scaler, micro_batches, optimizer_step,
+                     restore, run_eval, save, save_ckpt, setup, trainable)
 
 
 class ValueHead(nn.Module):
@@ -55,9 +55,10 @@ def train_ppo(cfg: PPOConfig) -> dict:
                                 cfg, cfg.steps * cfg.ppo_epochs)   # one optimiser step per epoch
     scaler = make_scaler(env)
     all_params = params + list(vhead.parameters())
-    last = run_eval(env, 0)
+    start, extra = restore(env, opt, sched, scaler, {"vhead": vhead})
+    last = extra["last"] if start else run_eval(env, 0)
 
-    for step in range(1, cfg.steps + 1):
+    for step in range(start + 1, cfg.steps + 1):
         t0 = time.time()
         tasks = sample_tasks(env.train, cfg.budgets, cfg.batch_prompts, env.rng)
         rollouts = collect_rollouts(env.policy, env.tokenizer, env.scorer, tasks,
@@ -114,8 +115,10 @@ def train_ppo(cfg: PPOConfig) -> dict:
             env.log.log(last)
         if step % cfg.save_every == 0:
             save(env, f"step-{step}")
+        save_ckpt(env, step, opt, sched, scaler, {"vhead": vhead}, extra={"last": last})
     save(env, "final")
     torch.save(vhead.state_dict(), env.out / "final" / "value_head.pt")
+    finish(env)
     return last
 
 

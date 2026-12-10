@@ -7,6 +7,7 @@ import dataclasses
 import gzip
 import json
 import math
+import os
 import random
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,8 +18,8 @@ from ..config import CommonConfig
 from ..data import Passage, load_passages
 from ..evaluate import PolicyCompressor, evaluate
 from ..generation import GenConfig
-from ..lora import (apply_lora, load_adapter, lora_parameters, merge_and_unload, save_adapter,
-                    stack_new_adapter)
+from ..lora import (apply_lora, load_adapter, lora_parameters, lora_state_dict, merge_and_unload,
+                    save_adapter, stack_new_adapter)
 from ..metrics import telegram_stats
 from ..model import build_model, count_parameters
 from ..receiver import build_receiver
@@ -43,6 +44,7 @@ class Env:
     log: JsonlLogger
     evo: JsonlLogger
     out: Path
+    resume: dict | None = None      # checkpoint to continue from, consumed by restore()
 
     def gen_config(self) -> GenConfig:
         return GenConfig(self.cfg.max_new_tokens, self.cfg.temperature, self.cfg.top_p)
@@ -80,9 +82,10 @@ def setup(cfg: CommonConfig, echo: bool = True) -> Env:
     dtype = resolve_dtype(cfg.dtype, device)
     out = Path(cfg.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("metrics.jsonl", "evolution.jsonl", "eval.jsonl", "rollouts.jsonl.gz",
-                 "eval_rows.jsonl.gz"):
-        (out / name).unlink(missing_ok=True)
+    state = load_ckpt(cfg, out)
+    if state is None:                 # fresh run: start every log from empty
+        for name in LOGS:
+            (out / name).unlink(missing_ok=True)
     save_config(cfg, out)
 
     policy, tok = make_policy(cfg, device, dtype)
@@ -106,7 +109,117 @@ def setup(cfg: CommonConfig, echo: bool = True) -> Env:
           f"trainable={count_parameters(policy, True):,} train={len(train)} eval={len(eval_subset)} "
           f"receiver={receiver.name}", flush=True)
     return Env(cfg, policy, tok, device, dtype, scorer, eval_scorer, train, eval_subset, probes,
-               rng, gen, log, evo, out)
+               rng, gen, log, evo, out, state)
+
+
+# region: checkpoint
+# Colab Pro has no background execution: a closed tab or a sleeping laptop kills the
+# runtime. Every ckpt_every steps the whole training state goes to <out>/ckpt/state.pt;
+# re-running the same command continues from there and ends with the same adapter
+# as an uninterrupted run (tests/test_resume.py).
+LOGS = ("metrics.jsonl", "evolution.jsonl", "eval.jsonl", "rollouts.jsonl.gz",
+        "eval_rows.jsonl.gz", "pairs.partial.jsonl")
+
+
+def ckpt_path(out: Path) -> Path:
+    return out / "ckpt" / "state.pt"
+
+
+def load_ckpt(cfg: CommonConfig, out: Path) -> dict | None:
+    path = ckpt_path(out)
+    if not path.exists():
+        return None
+    state = torch.load(path, map_location="cpu", weights_only=False)
+    if state["config"] != dataclasses.asdict(cfg):
+        diff = sorted(k for k, v in dataclasses.asdict(cfg).items() if state["config"].get(k) != v)
+        raise RuntimeError(f"{path} was saved with a different config ({', '.join(diff)}); "
+                           f"use the same settings to continue, or move {path.parent} away to start over")
+    # rows written after the checkpoint will be written again: cut them off.
+    # Every append to a .gz file is its own gzip member, so a cut there is still a valid file.
+    for name, size in state["log_sizes"].items():
+        f = out / name
+        have = f.stat().st_size if f.exists() else 0
+        if have > size:
+            os.truncate(f, size)
+        elif have < size:
+            print(f"[resume] warning: {name} is shorter than at the checkpoint "
+                  f"({have} < {size} bytes); some log rows are missing", flush=True)
+    print(f"[resume] {path}: continuing after step {state['step']}", flush=True)
+    return state
+
+
+def rng_state(env: Env) -> dict:
+    s = {"env": env.rng.getstate(), "python": random.getstate(), "torch": torch.get_rng_state(),
+         "generator": env.generator.get_state()}
+    if torch.cuda.is_available():
+        s["cuda"] = torch.cuda.get_rng_state_all()
+    try:
+        import numpy as np
+        s["numpy"] = np.random.get_state()
+    except ImportError:  # pragma: no cover
+        pass
+    return s
+
+
+def set_rng_state(env: Env, s: dict) -> None:
+    env.rng.setstate(s["env"])
+    random.setstate(s["python"])
+    torch.set_rng_state(s["torch"])
+    env.generator.set_state(s["generator"])
+    if "cuda" in s and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(s["cuda"])
+    if "numpy" in s:
+        import numpy as np
+        np.random.set_state(s["numpy"])
+
+
+def save_ckpt(env: Env, step: int, opt=None, sched=None, scaler=None, modules: dict | None = None,
+              extra: dict | None = None, force: bool = False) -> None:
+    """Everything needed to continue as if nothing happened. Written atomically."""
+    every = env.cfg.ckpt_every
+    if not force and (not every or step % every):
+        return
+    out = ckpt_path(env.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    state = {"step": step, "config": dataclasses.asdict(env.cfg),
+             "lora": lora_state_dict(env.policy),
+             "opt": opt.state_dict() if opt else None,
+             "sched": sched.state_dict() if sched else None,
+             "scaler": scaler.state_dict() if scaler else None,
+             "modules": {k: m.state_dict() for k, m in (modules or {}).items()},
+             "rng": rng_state(env), "calls": [env.scorer.calls, env.eval_scorer.calls],
+             "log_sizes": {n: (env.out / n).stat().st_size if (env.out / n).exists() else 0
+                           for n in LOGS},
+             "extra": extra or {}}
+    tmp = out.with_suffix(".tmp")
+    torch.save(state, tmp)
+    os.replace(tmp, out)   # a crash mid-write leaves the previous checkpoint intact
+
+
+def restore(env: Env, opt=None, sched=None, scaler=None,
+            modules: dict | None = None) -> tuple[int, dict]:
+    """Load the pending checkpoint, if any. Returns (last finished step, extra)."""
+    st, env.resume = env.resume, None
+    if st is None:
+        return 0, {}
+    _, unexpected = env.policy.load_state_dict(
+        {k: v.to(env.device) for k, v in st["lora"].items()}, strict=False)
+    if unexpected:
+        raise RuntimeError(f"checkpoint does not match the model: {unexpected[:3]}")
+    for obj, key in ((opt, "opt"), (sched, "sched"), (scaler, "scaler")):
+        if obj is not None and st[key] is not None:
+            obj.load_state_dict(st[key])
+    for k, m in (modules or {}).items():
+        m.load_state_dict(st["modules"][k])
+    set_rng_state(env, st["rng"])
+    env.scorer.calls, env.eval_scorer.calls = st["calls"]
+    return st["step"], st["extra"]
+
+
+def finish(env: Env) -> None:
+    """The final adapter is saved, so the checkpoint is no longer needed."""
+    ckpt_path(env.out).unlink(missing_ok=True)
+# endregion
 
 
 def make_optimizer(params, cfg: CommonConfig, total_steps: int, lr: float | None = None):
