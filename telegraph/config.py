@@ -43,7 +43,7 @@ class CommonConfig:
     batch_prompts: int = 8           # prompts per optimiser step
     micro_batch: int = 8             # sequences per forward/backward
     # ---- generation ----------------------------------------------------
-    max_new_tokens: int = 64
+    max_new_tokens: int = 96             # same limit as scripts/evaluate.py: train = test
     temperature: float = 1.0
     top_p: float = 1.0
     gen_batch: int = 64              # sequences per generate() call during rollouts

@@ -97,8 +97,9 @@ def varied_reward(monkeypatch):
 
     real = TelegramScorer.score
 
-    def score(self, items):
-        return [dataclasses.replace(s, reward=len(set(t)) / 10) for s, (t, _, _) in zip(real(self, items), items)]
+    def score(self, items, finished=None):
+        return [dataclasses.replace(s, reward=len(set(t)) / 10)
+                for s, (t, _, _) in zip(real(self, items, finished), items)]
 
     monkeypatch.setattr(TelegramScorer, "score", score)
 

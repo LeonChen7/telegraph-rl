@@ -118,7 +118,8 @@ def main() -> None:
     cache = {}
     for r in results:   # telegrams already written, reusable for the other receivers
         if r.get("rows"):
-            cache.setdefault(r["method_key"], (r["method"], [row["telegram"] for row in r["rows"]]))
+            cache.setdefault(r["method_key"], (r["method"], [row["telegram"] for row in r["rows"]],
+                                               [row.get("finished", True) for row in r["rows"]]))
     if results:
         print(f"[eval] resuming: {len(results)} results already in {partial}", flush=True)
     for rspec in [r for r in args.receivers.split(",") if r]:
@@ -132,15 +133,15 @@ def main() -> None:
             if (m, rspec) in done:
                 continue
             if m in cache:
-                name, texts = cache[m]
+                name, texts, fin = cache[m]
                 comp = Compressor()
                 comp.name = name
-                res = evaluate(comp, tasks, scorer, texts=texts)
+                res = evaluate(comp, tasks, scorer, texts=texts, finished=fin)
             else:
                 comp = make(m, scorer)
                 texts = comp.compress(tasks)
-                cache[m] = (comp.name, texts)
-                res = evaluate(comp, tasks, scorer, texts=texts)
+                cache[m] = (comp.name, texts, comp.finished)
+                res = evaluate(comp, tasks, scorer, texts=texts, finished=comp.finished)
                 if getattr(comp, "samples", None):
                     res["samples"] = comp.samples      # e.g. all best-of-n candidates
                 del comp

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import torch
 
 from .data import Passage
-from .generation import GenConfig, generate
+from .generation import GenConfig, generate, is_finished
 from .losses import token_logprobs
 from .prompts import CLERK_SYSTEM, chat_prompt, clerk_user
 from .reward import Score, TelegramScorer
@@ -66,7 +66,8 @@ def collect_rollouts(policy, tokenizer, scorer: TelegramScorer, tasks: list[tupl
             text = tokenizer.decode(strip_eos(comp, tokenizer.eos_ids)).strip()
             rollouts.append(Rollout(p, b, ids, comp, text))
     t1 = time.time()
-    scores = scorer.score([(r.text, r.budget, r.passage) for r in rollouts])
+    scores = scorer.score([(r.text, r.budget, r.passage) for r in rollouts],
+                          [is_finished(r.completion_ids, tokenizer.eos_ids) for r in rollouts])
     for r, s in zip(rollouts, scores):
         r.score = s
     LAST_TIMES.update(t_gen=round(t1 - t0, 2), t_score=round(time.time() - t1, 2))

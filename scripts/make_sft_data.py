@@ -55,7 +55,7 @@ def openai_teacher(spec: str, k: int, temperature: float):
     def run(tasks):
         jobs = [(p.context, b) for p, b in tasks for _ in range(k)]
         with ThreadPoolExecutor(16) as pool:
-            return list(pool.map(one, jobs))
+            return list(pool.map(one, jobs)), None    # the API does not say if it was cut off
 
     return run
 
@@ -158,7 +158,7 @@ def main() -> None:
         def teach(chunk):
             prompts = [chat_prompt(CLERK_SYSTEM, clerk_user(p.context, b), args.chat_style)
                        for p, b in chunk for _ in range(args.k)]
-            return generate_text(tmodel, ttok, prompts, gen, batch_size=args.gen_batch)
+            return generate_text(tmodel, ttok, prompts, gen, batch_size=args.gen_batch, return_finished=True)
 
     cand_path = Path(args.candidates_out or str(Path(args.out).with_suffix("")) + ".candidates.jsonl.gz")
     cand_path.parent.mkdir(parents=True, exist_ok=True)
@@ -178,17 +178,19 @@ def main() -> None:
         chunk = tasks[i:i + args.chunk]
         # one gzip member per chunk, closed right away: a crash loses at most this chunk
         cand_file = gzip.open(cand_path, "at", encoding="utf-8")
-        texts = teach(chunk)
+        texts, fin = teach(chunk)
         rep = [t for t in chunk for _ in range(args.k)]
-        scores = scorer.score([(t, b, p) for t, (p, b) in zip(texts, rep)])
+        scores = scorer.score([(t, b, p) for t, (p, b) in zip(texts, rep)], fin)
         for j, (p, b) in enumerate(chunk):
             cands = list(zip(texts[j * args.k:(j + 1) * args.k], scores[j * args.k:(j + 1) * args.k]))
             best = max(range(len(cands)), key=lambda c: cands[c][1].reward)
             text, s = cands[best]
-            keep = not s.over_budget and s.words > 0 and (s.mean_f1 or 0) >= args.min_f1
+            # a demo cut off mid-sentence would teach the clerk to stop mid-sentence
+            keep = s.finished and not s.over_budget and s.words > 0 and (s.mean_f1 or 0) >= args.min_f1
             for c, (t, sc) in enumerate(cands):
                 cand_file.write(json.dumps({"passage_id": p.id, "budget": b, "sample": c, "best": c == best,
                                             "kept": keep and c == best, "telegram": t, "words": sc.words,
+                                            "finished": sc.finished,
                                             "over_budget": sc.over_budget, "reward": round(sc.reward, 4),
                                             "f1": sc.mean_f1, "answers": sc.answers},
                                            ensure_ascii=False) + "\n")

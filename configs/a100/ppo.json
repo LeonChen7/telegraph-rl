@@ -14,7 +14,7 @@
   "receiver_batch": 128,
   "lora_r": 32,
   "lora_alpha": 64,
-  "max_new_tokens": 64,
+  "max_new_tokens": 96,
   "eval_every": 25,
   "eval_size": 100,
   "probe_size": 6,

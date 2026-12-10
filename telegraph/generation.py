@@ -101,12 +101,20 @@ def generate(model: Qwen3ForCausalLM, prompts: list[list[int]], gen: GenConfig,
 
 
 def generate_text(model, tokenizer, prompts: list[str], gen: GenConfig,
-                  generator: torch.Generator | None = None, batch_size: int = 64) -> list[str]:
+                  generator: torch.Generator | None = None, batch_size: int = 64,
+                  return_finished: bool = False):
+    """Texts, and with return_finished also whether each one ended with a stop token."""
     from .tokenizer import strip_eos
 
     texts: list[str] = []
+    finished: list[bool] = []
     for i in range(0, len(prompts), batch_size):
         chunk = [tokenizer.encode(p) for p in prompts[i:i + batch_size]]
         comps = generate(model, chunk, gen, tokenizer.eos_ids, tokenizer.pad_id, generator)
         texts += [tokenizer.decode(strip_eos(c, tokenizer.eos_ids)).strip() for c in comps]
-    return texts
+        finished += [is_finished(c, tokenizer.eos_ids) for c in comps]
+    return (texts, finished) if return_finished else texts
+
+
+def is_finished(completion: list[int], eos_ids) -> bool:
+    return bool(completion) and completion[-1] in eos_ids

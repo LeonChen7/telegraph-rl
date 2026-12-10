@@ -23,6 +23,7 @@ Task = tuple[Passage, int]
 
 class Compressor:
     name = "compressor"
+    finished: list[bool] | None = None   # per telegram of the last compress(); None = all finished
 
     def compress(self, tasks: list[Task]) -> list[str]:  # pragma: no cover
         raise NotImplementedError
@@ -72,8 +73,9 @@ class PolicyCompressor(Compressor):
     @torch.no_grad()
     def compress(self, tasks):
         self.model.eval()
-        return generate_text(self.model, self.tok, self.prompts(tasks), self.gen,
-                             batch_size=self.batch_size)
+        texts, self.finished = generate_text(self.model, self.tok, self.prompts(tasks), self.gen,
+                                             batch_size=self.batch_size, return_finished=True)
+        return texts
 
 
 class BestOfN(Compressor):
@@ -94,18 +96,19 @@ class BestOfN(Compressor):
     @torch.no_grad()
     def compress(self, tasks):
         rep = [t for t in tasks for _ in range(self.n)]
-        texts = generate_text(self.base.model, self.base.tok, self.base.prompts(rep), self.gen,
-                              batch_size=self.base.batch_size)
-        scores = self.scorer.score([(t, b, p) for t, (p, b) in zip(texts, rep)])
-        out = []
+        texts, fin = generate_text(self.base.model, self.base.tok, self.base.prompts(rep), self.gen,
+                                   batch_size=self.base.batch_size, return_finished=True)
+        scores = self.scorer.score([(t, b, p) for t, (p, b) in zip(texts, rep)], fin)
+        out, self.finished = [], []
         for i, (p, b) in enumerate(tasks):
             group = list(zip(texts[i * self.n:(i + 1) * self.n], scores[i * self.n:(i + 1) * self.n]))
             best = max(range(len(group)), key=lambda j: group[j][1].reward)
             out.append(group[best][0])
+            self.finished.append(group[best][1].finished)
             for j, (t, s) in enumerate(group):
                 self.samples.append({"passage_id": p.id, "budget": b, "sample": j, "chosen": j == best,
-                                     "telegram": t, "words": s.words, "reward": round(s.reward, 4),
-                                     "f1": s.mean_f1, "answers": s.answers})
+                                     "telegram": t, "words": s.words, "finished": s.finished,
+                                     "reward": round(s.reward, 4), "f1": s.mean_f1, "answers": s.answers})
         return out
 
 
@@ -130,27 +133,31 @@ class LLMLingua2(Compressor):
 
 # region: evaluate
 def evaluate(compressor: Compressor, tasks: list[Task], scorer: TelegramScorer,
-             keep_rows: bool = True, texts: list[str] | None = None) -> dict:
+             keep_rows: bool = True, texts: list[str] | None = None,
+             finished: list[bool] | None = None) -> dict:
     """Run a method on every (passage, budget) and summarise per budget.
 
     over_budget  : fraction of telegrams breaking the budget (lower is better)
+    unfinished   : fraction cut off by the generation limit (score 0, like over budget)
     f1           : mean receiver F1, whether or not the budget was kept
     reward       : gated score -- the number we actually optimise
     ratio        : telegram words / passage words
 
-    Pass ``texts`` to score telegrams written earlier (e.g. the same telegrams
-    under another receiver) without generating them again.
+    Pass ``texts`` (and their ``finished`` flags) to score telegrams written earlier
+    (e.g. the same telegrams under another receiver) without generating them again.
     """
     calls0 = scorer.receiver.calls
     if texts is None:
         texts = compressor.compress(tasks)
-    scores: list[Score] = scorer.score([(t, b, p) for t, (p, b) in zip(texts, tasks)])
+        finished = compressor.finished
+    scores: list[Score] = scorer.score([(t, b, p) for t, (p, b) in zip(texts, tasks)], finished)
     by_budget: dict[int, list] = defaultdict(list)
     rows = []
     for text, (p, b), s in zip(texts, tasks, scores):
         by_budget[b].append((p, s))
         if keep_rows:
             rows.append({"passage_id": p.id, "budget": b, "telegram": text, "words": s.words,
+                         "over_budget": s.over_budget, "finished": s.finished,
                          "reward": round(s.reward, 4), "f1": s.mean_f1, "answers": s.answers,
                          "stats": telegram_stats(text)})
 
@@ -160,6 +167,7 @@ def evaluate(compressor: Compressor, tasks: list[Task], scorer: TelegramScorer,
         return {
             "n": len(items),
             "over_budget": sum(s.over_budget for _, s in items) / n,
+            "unfinished": sum(not s.finished for _, s in items) / n,
             "reward": sum(s.reward for _, s in items) / n,
             "f1": sum(f1s) / len(f1s) if f1s else None,
             "words": sum(s.words for _, s in items) / n,
@@ -179,11 +187,12 @@ def evaluate(compressor: Compressor, tasks: list[Task], scorer: TelegramScorer,
 
 
 def markdown_table(results: list[dict]) -> str:
-    lines = ["| method | receiver | budget | over-budget | F1 | reward | words | ratio |",
-             "|---|---|---|---|---|---|---|---|"]
+    lines = ["| method | receiver | budget | over-budget | unfinished | F1 | reward | words | ratio |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         for b, s in r["per_budget"].items():
             f1 = "-" if s["f1"] is None else f"{s['f1']:.3f}"
             lines.append(f"| {r['method']} | {r['receiver']} | {b} | {s['over_budget']:.1%} | "
-                         f"{f1} | {s['reward']:.3f} | {s['words']:.1f} | {s['ratio']:.2f} |")
+                         f"{s.get('unfinished', 0.0):.1%} | {f1} | {s['reward']:.3f} | {s['words']:.1f} | "
+                         f"{s['ratio']:.2f} |")
     return "\n".join(lines)

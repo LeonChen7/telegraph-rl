@@ -264,6 +264,7 @@ def run_eval(env: Env, step: int) -> dict:
     row = {"step": step, **{f"eval/{k}": v for k, v in res["overall"].items() if v is not None}}
     for b, s in res["per_budget"].items():
         row[f"eval/over_budget@{b}"] = s["over_budget"]
+        row[f"eval/unfinished@{b}"] = s["unfinished"]
         row[f"eval/reward@{b}"] = s["reward"]
     with open(env.out / "eval.jsonl", "a") as f:
         f.write(json.dumps(row) + "\n")
@@ -272,10 +273,10 @@ def run_eval(env: Env, step: int) -> dict:
             f.write("\n".join(json.dumps({"step": step, **r}, ensure_ascii=False) for r in res["rows"]) + "\n")
     probe_tasks = [(p, b) for p in env.probes for b in env.cfg.budgets]
     texts = comp.compress(probe_tasks)
-    scores = env.eval_scorer.score([(t, b, p) for t, (p, b) in zip(texts, probe_tasks)])
+    scores = env.eval_scorer.score([(t, b, p) for t, (p, b) in zip(texts, probe_tasks)], comp.finished)
     for t, (p, b), s in zip(texts, probe_tasks, scores):
         env.evo.log({"step": step, "passage_id": p.id, "budget": b, "telegram": t,
-                     "words": s.words, "reward": round(s.reward, 4), "f1": s.mean_f1,
+                     "words": s.words, "finished": s.finished, "reward": round(s.reward, 4), "f1": s.mean_f1,
                      "answers": s.answers, "f1s": [round(x, 4) for x in s.f1s],
                      "stats": telegram_stats(t)})
     env.policy.train()
@@ -297,6 +298,7 @@ def log_rollouts(env: Env, step: int, rollouts, advantages=None, group_size: int
         row = {"step": step, **(extra or {}), "i": i, "group": i // group_size, "passage_id": r.passage.id,
                "budget": r.budget, "telegram": r.text, "tokens": len(r.completion_ids),
                "words": s.words if s else None, "over_budget": s.over_budget if s else None,
+               "finished": s.finished if s else None,
                "reward": round(r.reward, 4), "f1": s.mean_f1 if s else None,
                "f1s": [round(x, 4) for x in s.f1s] if s else [], "answers": s.answers if s else []}
         if advantages is not None:

@@ -2,7 +2,7 @@
 
 A small LLM squeezes a passage into a telegram of at most N words; a second model answers questions from the telegram alone. (Reward = word-budget gate × answer F1. Implemented with SFT, GRPO, DPO and PPO)
 ```text
-passage + budget N ──► clerk (Qwen3 + LoRA) ──► telegram ──► over budget? ──yes──► reward 0
+passage + budget N ──► clerk (Qwen3 + LoRA) ──► telegram ──► over budget, or cut off? ──yes──► reward 0
                                                                    │ no
                                                                    ▼
                                     receiver answers 5 questions from the telegram ──► reward = mean F1
@@ -12,7 +12,7 @@ passage + budget N ──► clerk (Qwen3 + LoRA) ──► telegram ──► o
 
 **What's different**
 
-- **Verifiable reward, no reward model:** a word count plus receiver F1.
+- **Verifiable reward, no reward model:** a word count plus receiver F1. A telegram that never stops by itself (cut off at the 96-token limit) scores 0, so the limit cannot do the clerk's job.
 - **Fair comparison:** same SFT start, same receiver-call budget, several seeds.
 - **Reward hacking on purpose:** glued words like `ArmstrongAldrinLandedEagle` count as one word; the logs show how RL finds it and how `glue_guard` stops it.
 

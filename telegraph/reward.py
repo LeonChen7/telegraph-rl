@@ -35,6 +35,7 @@ class Score:
     mean_f1: float | None             # None if the receiver was not asked
     f1s: list[float] = field(default_factory=list)
     answers: list[str] = field(default_factory=list)
+    finished: bool = True             # False: cut off by max_new_tokens, never stopped by itself
 
 
 # region: effective-words
@@ -70,23 +71,28 @@ class TelegramScorer:
         self.receiver, self.cfg = receiver, cfg
         self.calls = 0   # questions asked through THIS scorer (train and eval scorers share a receiver)
 
-    def score(self, items: list[tuple[str, int, Passage]]) -> list[Score]:
+    def score(self, items: list[tuple[str, int, Passage]],
+              finished: list[bool] | None = None) -> list[Score]:
+        """finished[i] = False marks a telegram cut off by the generation limit. It scores 0
+        whatever its length: otherwise the limit, not the clerk, would be what keeps it short."""
+        finished = [True] * len(items) if finished is None else list(finished)
         counts = [effective_word_count(t, self.cfg) for t, _, _ in items]
-        ask = [self.cfg.query_over_budget or self.cfg.gate == "soft" or (0 < n <= b)
-               for n, (_, b, _) in zip(counts, items)]
+        ask = [self.cfg.query_over_budget or (fin and (self.cfg.gate == "soft" or 0 < n <= b))
+               for n, (_, b, _), fin in zip(counts, items, finished)]
         reqs = [ReceiverRequest(t, qa.question, qa.answers)
                 for (t, _, p), a in zip(items, ask) if a for qa in p.qas]
         self.calls += len(reqs)
         answers = iter(self.receiver.answer(reqs) if reqs else [])
         scores = []
-        for (t, b, p), n, a in zip(items, counts, ask):
+        for (t, b, p), n, a, fin in zip(items, counts, ask, finished):
             if a:
                 ans = [next(answers) for _ in p.qas]
                 f1s = [best_f1(x, qa.answers) for x, qa in zip(ans, p.qas)]
                 mean_f1 = sum(f1s) / len(f1s) if f1s else 0.0
             else:
                 ans, f1s, mean_f1 = [], [], None
-            scores.append(Score(combine(n, b, mean_f1, self.cfg), n, b, n > b, mean_f1, f1s, ans))
+            reward = combine(n, b, mean_f1, self.cfg) if fin else 0.0
+            scores.append(Score(reward, n, b, n > b, mean_f1, f1s, ans, fin))
         return scores
 # endregion
 

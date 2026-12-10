@@ -144,3 +144,33 @@ def torch_float32():
     import torch
 
     return torch.float32
+
+
+def test_cut_off_telegram_scores_zero_even_within_budget():
+    """The generation limit must not be what keeps a telegram short."""
+    p = load_demo()[0]
+    rec = LexicalReceiver()
+    scorer = TelegramScorer(rec, RewardConfig())
+    gold = p.qas[0].answers[0]
+    done, cut = scorer.score([(gold, 12, p), (gold, 12, p)], [True, False])
+    assert done.reward > 0 and done.finished
+    assert cut.reward == 0.0 and not cut.finished and cut.mean_f1 is None   # receiver not even asked
+    ev = TelegramScorer(rec, RewardConfig(query_over_budget=True))
+    cut = ev.score([(gold, 12, p)], [False])[0]
+    assert cut.reward == 0.0 and cut.mean_f1 is not None                    # eval still records answers
+
+
+def test_finished_flag_flows_from_generation_to_eval_rows():
+    from telegraph.evaluate import PolicyCompressor
+    from telegraph.generation import GenConfig, is_finished
+    from telegraph.model import build_model
+
+    model, tok = build_model("tiny", "cpu", torch_float32())
+    assert is_finished([5, tok.eos_ids[0]], tok.eos_ids) and not is_finished([5, 6], tok.eos_ids)
+    assert not is_finished([], tok.eos_ids)
+    comp = PolicyCompressor(model, tok, "plain", gen=GenConfig(4, 0.0, 1.0))   # 4 tokens: always cut
+    tasks = [(p, 30) for p in load_demo()[:2]]
+    res = evaluate(comp, tasks, TelegramScorer(LexicalReceiver(), RewardConfig(query_over_budget=True)))
+    assert comp.finished == [False, False]
+    assert res["overall"]["unfinished"] == 1.0 and res["overall"]["reward"] == 0.0
+    assert all(r["finished"] is False for r in res["rows"])
