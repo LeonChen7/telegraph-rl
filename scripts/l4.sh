@@ -15,4 +15,5 @@ export EVAL_RECEIVERS="$RECEIVER,self,local:Qwen/Qwen3-4B"
 export RECEIVER_BATCH=${RECEIVER_BATCH:-128}
 export SFT_LIMIT=1000 SFT_K=6          # 1000 passages x 3 budgets x 6 samples from the 4B teacher
 export SFT_GEN_BATCH=64                 # the 4B teacher + 1.7B receiver leave less room on 24 GB
+export EVAL_BATCH=32                    # step 0 / final eval: smaller generate() calls on 24 GB
 exec bash "$(dirname "$0")/_pipeline.sh" "$@"

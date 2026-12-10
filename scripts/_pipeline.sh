@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared GPU pipeline. Do not call directly: use scripts/l4.sh or scripts/a100.sh, which set
 #   TIER, MODEL (clerk), RECEIVER (training receiver), TEACHER (SFT data), EVAL_RECEIVERS,
-#   SFT_LIMIT, SFT_K, SFT_GEN_BATCH (SFT data), RECEIVER_BATCH
+#   SFT_LIMIT, SFT_K, SFT_GEN_BATCH (SFT data), RECEIVER_BATCH, EVAL_BATCH
 #
 #   bash scripts/l4.sh calib                 # 10 GRPO steps on the demo set: measures seconds/step
 #   bash scripts/l4.sh                       # the main experiment, stage by stage (see STAGES)
@@ -17,6 +17,9 @@
 # seeds, each GPU runs its share one after another). Logs go to logs/<run>.log.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# fewer "out of memory" errors from fragmentation when batch shapes vary (generation, eval)
+export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
+EVAL_BATCH=${EVAL_BATCH:-64}
 : "${TIER:?run scripts/l4.sh or scripts/a100.sh}"
 PY=${PYTHON:-python}
 STAGE=${1:-all}; shift || true
@@ -101,7 +104,8 @@ fi
 if run step0; then
   if [[ -f results/eval/$TIER-step0.json ]]; then say "skip step0"
   else gpu0 $PY scripts/evaluate.py --model $MODEL --methods full,truncate,prompt,caveman,bestof:8 \
-         --receivers $RECEIVER --data $DATA/test.jsonl --limit $TEST_LIMIT --name $TIER-step0; fi
+         --receivers $RECEIVER --data $DATA/test.jsonl --limit $TEST_LIMIT --name $TIER-step0 \
+         --batch-size $EVAL_BATCH --receiver-batch $EVAL_BATCH; fi
 fi
 # SFT data by rejection sampling: a bigger teacher writes, the training receiver scores
 if run sftdata; then
@@ -128,7 +132,7 @@ evaluate_runs() {  # NAME run_dir...
     say "skip eval $name until every run above is finished (FORCE_EVAL=1 to evaluate what exists)"; return 0
   fi
   gpu0 $PY scripts/evaluate.py --model $MODEL --receivers $EVAL_RECEIVERS --methods "$methods" \
-    --data $DATA/test.jsonl --limit $TEST_LIMIT --name "$name"
+    --data $DATA/test.jsonl --limit $TEST_LIMIT --name "$name" --batch-size $EVAL_BATCH --receiver-batch $EVAL_BATCH
 }
 if run eval; then
   runs=(runs/$TIER-sft)
