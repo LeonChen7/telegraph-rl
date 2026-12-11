@@ -16,7 +16,7 @@ passage + budget N ──► clerk (Qwen3 + LoRA) ──► telegram ──► o
 
 - **Verifiable reward, no reward model:** a word count plus receiver F1. A telegram that never stops by itself (cut off at the 96-token limit) scores 0, so the limit cannot do the clerk's job.
 - **Fair comparison:** same SFT start, same receiver-call budget, several seeds.
-- **Reward hacking on purpose:** glued words like `ArmstrongAldrinLandedEagle` count as one word; the logs show how RL finds it and how `glue_guard` stops it.
+- **Reward hacking, checked for:** glued words like `ArmstrongAldrinLandedEagle` count as one word to the regex. `glue_guard` zeroes them, but RL never made a habit of gluing: the reader still has to understand the word, so glue earns nothing (see Ablations).
 
 ## Results (`l4` tier)
 
@@ -48,7 +48,7 @@ One change from SFT → GRPO each, seed 0, 250 steps. Scored by the end-of-train
 | GRPO from the base model (no SFT) | 0.207 | 0.277 | 0.292 | 0.258 | 12% |
 | Dr. GRPO style: advantages not divided by the group std | 0.151 | 0.218 | 0.280 | 0.216 | 30% |
 | `glue_guard=true` | 0.250 | 0.289 | 0.365 | 0.301 | 13% |
-| soft gate | running | | | | |
+| soft gate | next | | | | |
 
 - **No SFT:** GRPO learns the length on its own (eval over-budget 84% → 31% in 50 steps) but ends 0.04 lower, mostly at 30 words. It stops around 22 words and its in-budget telegrams answer fewer questions (31% vs 34–36%).
 - **Dr. GRPO here is a step-size change, not a verdict:** rewards are in [0, 1] and the median group std is 0.12, so ÷std was an ~8× multiplier on the advantages. Without it the pre-clip grad norm is 0.13 vs GRPO's 1.16, the KL term keeps the same weight, and the policy stays close to SFT. A fair test needs about 8× the learning rate. Only the std half of Dr. GRPO was tested; the length normalization was not changed.
