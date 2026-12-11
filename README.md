@@ -16,6 +16,45 @@ passage + budget N ──► clerk (Qwen3 + LoRA) ──► telegram ──► o
 - **Fair comparison:** same SFT start, same receiver-call budget, several seeds.
 - **Reward hacking on purpose:** glued words like `ArmstrongAldrinLandedEagle` count as one word; the logs show how RL finds it and how `glue_guard` stops it.
 
+## Results (`l4` tier)
+
+Qwen3-0.6B clerk, frozen Qwen3-1.7B receiver. 300 held-out SQuAD passages (1,236 questions) × budgets of 12 / 20 / 30 words, greedy decoding; trained methods are mean ± std over 3 seeds. A telegram over budget or cut off scores 0.
+
+| method | reward @12 | @20 | @30 | mean | over budget | words used (12 / 20 / 30) |
+|---|---|---|---|---|---|---|
+| prompt the base model | 0.019 | 0.037 | 0.060 | 0.039 | 85% | 35 / 39 / 45 |
+| best-of-8 (base model, picked with the reward) | 0.066 | 0.156 | 0.252 | 0.158 | 51% | 28 / 28 / 30 |
+| truncate to N words | 0.132 | 0.213 | 0.271 | 0.205 | 0% | 12 / 20 / 30 |
+| SFT | 0.079 | 0.141 | 0.213 | 0.144 | 53% | 17 / 22 / 29 |
+| SFT → **GRPO** | **0.225 ± 0.008** | **0.276 ± 0.004** | **0.337 ± 0.009** | **0.279** | 12% | 10 / 16 / 23 |
+| SFT → DPO | 0.169 ± 0.002 | 0.217 ± 0.005 | 0.258 ± 0.003 | 0.215 | 3% | 7 / 10 / 15 |
+| SFT → PPO | 0.091 ± 0.001 | 0.154 ± 0.005 | 0.233 ± 0.010 | 0.159 | 47% | 16 / 21 / 27 |
+
+- **GRPO is the only method that beats truncation at every budget:** +70% at 12 words, +36% on average. One greedy telegram also beats the base model's best of 8 picked with the reward itself. Seeds agree within ±0.01.
+- **What it learned is to stop:** over-budget falls from 53% (SFT) to 12% and it keeps a margin (about 80% of the budget used), while the F1 of telegrams that pass stays at SFT's level.
+- **DPO learned "shorter is safer":** almost never over budget, but it uses half the budget and ends up level with truncation. Offline pairs mostly reward passing the gate, not packing in information.
+- **PPO barely moved from SFT** in the same 250 steps. A critic learned from scratch on one end-of-telegram reward is the likely bottleneck; it was not tuned further.
+- **Not tied to its reader:** the same telegrams read by a stronger Qwen3-4B keep the ranking (GRPO 0.297 vs truncation 0.232). With the clerk's own 0.6B base model as reader every method scores low (GRPO 0.107, truncation 0.096).
+
+### Ablations
+
+One change from SFT → GRPO each, seed 0, 250 steps. Scored by the end-of-training eval (100 held-out passages × 3 budgets), so compare with GRPO's 3 seeds on that same eval, not with the table above.
+
+| run | reward @12 | @20 | @30 | mean | over budget |
+|---|---|---|---|---|---|
+| SFT → GRPO, 3 seeds (range) | 0.237–0.244 | 0.268–0.292 | 0.338–0.389 | 0.289–0.306 | 9–14% |
+| GRPO from the base model (no SFT) | 0.207 | 0.277 | 0.292 | 0.258 | 12% |
+| Dr. GRPO style: advantages not divided by the group std | 0.151 | 0.218 | 0.280 | 0.216 | 30% |
+| `glue_guard=true` | 0.250 | 0.289 | 0.365 | 0.301 | 13% |
+| soft gate | running | | | | |
+
+- **No SFT:** GRPO learns the length on its own (eval over-budget 84% → 31% in 50 steps) but ends 0.04 lower, mostly at 30 words. It stops around 22 words and its in-budget telegrams answer fewer questions (31% vs 34–36%).
+- **Dr. GRPO here is a step-size change, not a verdict:** rewards are in [0, 1] and the median group std is 0.12, so ÷std was an ~8× multiplier on the advantages. Without it the pre-clip grad norm is 0.13 vs GRPO's 1.16, the KL term keeps the same weight, and the policy stays close to SFT. A fair test needs about 8× the learning rate. Only the std half of Dr. GRPO was tested; the length normalization was not changed.
+- **`glue_guard` changes nothing measurable:** it fired on 208 of 32,000 training telegrams (0.65%), mostly real long words like *transubstantiation*. Glued words appeared, but each only once.
+- **Open loophole:** `count_words` treats a run of Chinese characters as one word, and 0.6% of sampled training telegrams drift into Chinese. The rate is flat over training and it almost never shows up in greedy evals (5 of ~14,000 telegrams), so nothing has learned to exploit it yet.
+
+The soft gate and the `a100` scale-up are next.
+
 ## Hardware tiers
 
 A gemini pro student subscription at 8.99$ will give you 200 units at colab, since it is nearly impossible to get an A100 recently, L4 would be just okay with lower setting.
