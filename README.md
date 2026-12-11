@@ -8,6 +8,8 @@ passage + budget N ──► clerk (Qwen3 + LoRA) ──► telegram ──► o
                                     receiver answers 5 questions from the telegram ──► reward = mean F1
 ```
 
+> **Write-up:** [*Paid by the Word*](https://leonchen7.github.io/blogs/paid-by-the-word) (interactive figures, failure cases, ablations).
+>
 > **Inspiration:** Kevin Wu's [“Qwen, Minus the E”](https://kevin-wu.ca/blog/qwn/), which taught Qwen3-1.7B to answer without the letter *e*. There, quality still needed an LLM judge; here both halves of the reward are checkable by a program.
 
 **What's different**
