@@ -40,22 +40,23 @@ Qwen3-0.6B clerk, frozen Qwen3-1.7B receiver. 300 held-out SQuAD passages (1,236
 
 ### Ablations
 
-One change from SFT → GRPO each, seed 0, 250 steps. Scored by the end-of-training eval (100 held-out passages × 3 budgets), so compare with GRPO's 3 seeds on that same eval, not with the table above.
+One change from SFT → GRPO each, seed 0, 250 steps. Scored exactly like the table above: same 300 passages, hard gate, 1.7B reader (last column: the 4B reader).
 
-| run | reward @12 | @20 | @30 | mean | over budget |
-|---|---|---|---|---|---|
-| SFT → GRPO, 3 seeds (range) | 0.237–0.244 | 0.268–0.292 | 0.338–0.389 | 0.289–0.306 | 9–14% |
-| GRPO from the base model (no SFT) | 0.207 | 0.277 | 0.292 | 0.258 | 12% |
-| Dr. GRPO style: advantages not divided by the group std | 0.151 | 0.218 | 0.280 | 0.216 | 30% |
-| `glue_guard=true` | 0.250 | 0.289 | 0.365 | 0.301 | 13% |
-| soft gate | next | | | | |
+| run | reward @12 | @20 | @30 | mean | over budget | words @30 | mean, 4B reader |
+|---|---|---|---|---|---|---|---|
+| SFT → GRPO (3 seeds, from above) | 0.225 ± 0.008 | 0.276 ± 0.004 | 0.337 ± 0.009 | 0.279 | 12% | 23 | 0.297 |
+| GRPO from the base model (no SFT) | 0.201 | 0.251 | 0.316 | 0.256 | 12% | 21 | 0.269 |
+| advantages not divided by group std (Dr. GRPO style) | 0.129 | 0.197 | 0.267 | 0.198 | 30% | 25 | 0.210 |
+| `glue_guard=true` | 0.211 | 0.284 | 0.333 | 0.276 | 13% | 24 | 0.295 |
+| soft gate (`gate=soft`: over budget pays F1 − extra/N) | 0.207 | 0.256 | 0.302 | 0.255 | 19% | 26 | 0.277 |
 
-- **No SFT:** GRPO learns the length on its own (eval over-budget 84% → 31% in 50 steps) but ends 0.04 lower, mostly at 30 words. It stops around 22 words and its in-budget telegrams answer fewer questions (31% vs 34–36%).
-- **Dr. GRPO here is a step-size change, not a verdict:** rewards are in [0, 1] and the median group std is 0.12, so ÷std was an ~8× multiplier on the advantages. Without it the pre-clip grad norm is 0.13 vs GRPO's 1.16, the KL term keeps the same weight, and the policy stays close to SFT. A fair test needs about 8× the learning rate. Only the std half of Dr. GRPO was tested; the length normalization was not changed.
-- **`glue_guard` changes nothing measurable:** it fired on 208 of 32,000 training telegrams (0.65%), mostly real long words like *transubstantiation*. Glued words appeared, but each only once.
+- **No SFT:** GRPO learns the length by itself (eval over-budget 84% → 31% in the first 50 steps) and ends with the same over-budget rate, but 0.02–0.03 lower at every budget: F1 is lower everywhere. SFT's contribution is what goes into the telegram, not how long it is.
+- **Dr. GRPO here is a step-size change, not a verdict:** rewards are in [0, 1] and the median group std is 0.12, so ÷std was an ~8× multiplier on the advantages. Without it the pre-clip grad norm is 0.13 vs GRPO's 1.16, the KL term keeps its weight, and the policy stays close to SFT (30% over budget). A fair test needs about 8× the learning rate. Only the std half of Dr. GRPO was tested; length normalization was not changed.
+- **`glue_guard` changes nothing measurable:** it fired on 208 of 32,000 training telegrams (0.65%), mostly real long words like *transubstantiation*. Glued words appeared, but each only once; the reader can't read them, so they don't pay.
+- **Soft gate: about one word of the four-word margin was fear.** One extra word costs 1/N, so 0.083 at N = 12 and 0.033 at N = 30, and the clerk spends accordingly. The median unused margin goes 3 → 3 words at 12, 5 → 3 at 20, 6–8 → 4 at 30 (4 → 3 pooled). It writes the most informative telegrams at 30 words (F1 0.403 vs GRPO 0.376–0.393), but 24% of them cross the line, so it loses under the hard gate. Its graded penalty also ranks groups where every sample is over budget: in the first 10 steps, groups with no signal drop from about 20% to 1%.
 - **Open loophole:** `count_words` treats a run of Chinese characters as one word, and 0.6% of sampled training telegrams drift into Chinese. The rate is flat over training and it almost never shows up in greedy evals (5 of ~14,000 telegrams), so nothing has learned to exploit it yet.
 
-The soft gate and the `a100` scale-up are next.
+The `a100` scale-up is next.
 
 ## Hardware tiers
 
